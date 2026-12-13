@@ -38,7 +38,10 @@ type Image struct {
 	About string `toml:"about"`
 	// Session is the image's program that keeps an agent's session (start [DIR] with the prompt
 	// on standard input, screen N, send with the text on standard input); empty: none.
-	Session        string   `toml:"session"`
+	Session string `toml:"session"`
+	// ACP is the image's command (run by sh) of an agent that speaks the Agent Client Protocol on
+	// standard input and output, which `kekkai mcp acp` runs for a client; empty: none.
+	ACP            string   `toml:"acp"`
 	MemMiB         int      `toml:"mem_mib"`
 	MaxMemMiB      int      `toml:"max_mem_mib"`
 	VCPUs          int      `toml:"vcpus"`
@@ -127,6 +130,15 @@ func (p Policy) Login(image string) (SSH, error) {
 		return SSH{}, fmt.Errorf("%w: this sandbox's image has no ssh server", ErrRefused)
 	}
 	return *server, nil
+}
+
+// Agent is the ACP agent command of a sandbox made with image: the one its image has now.
+func (p Policy) Agent(image string) (string, error) {
+	command := p.Images[image].ACP
+	if command == "" {
+		return "", fmt.Errorf("%w: this sandbox's image has no ACP agent", ErrRefused)
+	}
+	return command, nil
 }
 
 // Request is what a caller asks for. Nil is "the image's own".
@@ -240,6 +252,7 @@ func (p Policy) Offer() map[string]any {
 			"shares":  append([]string{}, image.Shares...),
 			"ssh":     image.SSH != nil,
 			"session": image.Session != "",
+			"acp":     image.ACP != "",
 		}
 	}
 	return map[string]any{"default_image": p.DefaultImage, "max_sandboxes": p.MaxSandboxes, "images": images}

@@ -48,6 +48,8 @@ echo '{"name":"box"}' | kekkai -dir DIR mcp -policy FILE call create   # one too
 
 Skill for the agent: `skills/kekkai`, where your harness reads skills, or named in its `AGENTS.md`.
 
+Secrets, such as Claude Code's token from `claude setup-token` or a `GH_TOKEN`, are named in the policy and given to sandboxes as environment variables; their values are `kekkai mcp`'s own environment, which the install keeps in `~/.config/kekkai/secrets.env` on the host (mode 600). A sandbox gets them when it is made.
+
 ## Your own tools
 
 With ssh on (a policy's `[images.NAME.ssh]`, and `examples/ssh-server` in the image), each sandbox is an ssh host `kk-NAME`, started if it was stopped or asleep. Each tool brings its own server:
@@ -58,9 +60,11 @@ ssh -t kk-NAME session attach        # its agent's session (examples/session)
 rex server install ssh://kk-NAME     # then rex -S kk-NAME …
 ```
 
-T3 Code: an SSH environment `kk-NAME`. Rex: `examples/rex/kekkai.lua` puts sandboxes in the command palette.
+Rex: `examples/rex/kekkai.lua` puts sandboxes in the command palette.
 
 <p align="center"><img src="assets/rex-palette.png" width="340" alt="Rex's command palette filtered to kekkai, listing Kekkai: New…, Stop…, Shell…, Sleep…, Attach…, Destroy… and Add to Rex…"></p>
+
+T3 Code: Kekkai is an agent. `kekkai acp ssh HOST kekkai-mcp`, as a Local ACP command (Settings → Providers), runs each project's threads in a sandbox named after its repository, cloned from its git remote at its branch; the agent is the image's `acp` command, any ACP agent. A sandbox is also an SSH environment `kk-NAME`.
 
 Setup, the gateway (one port, no client config) and the hosts each tool must reach: [INSTALL.md](skills/kekkai/INSTALL.md), section 6.
 

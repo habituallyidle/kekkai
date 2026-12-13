@@ -45,6 +45,8 @@ const (
 //	kekkai mcp -policy FILE connect [-alias] NAME   the sandbox's ssh server on standard input and output,
 //	                                                the sandbox started first (ssh's ProxyCommand); with
 //	                                                -alias, NAME is the ssh alias kk-NAME
+//	kekkai mcp -policy FILE acp NAME                the sandbox's ACP agent on standard input and output,
+//	                                                the sandbox started first (kekkai acp's way in)
 //	kekkai mcp -policy FILE ssh-config DEST         the ssh_config block that makes kk-NAME the sandbox NAME
 //	                                                for a machine that reaches this one as `ssh DEST`
 //
@@ -57,7 +59,7 @@ func mcpCommand(e env, args []string) (any, error) {
 	path := flags.String("path", "/mcp", "")
 	sshAddr := flags.String("ssh", "", "")
 	usage := fmt.Errorf("%w: mcp -policy FILE [-listen ADDR [-path PATH]] [-ssh ADDR] | mcp -policy FILE call TOOL | "+
-		"mcp -policy FILE connect [-alias] NAME | mcp -policy FILE ssh-config DEST", core.ErrInvalid)
+		"mcp -policy FILE connect [-alias] NAME | mcp -policy FILE acp NAME | mcp -policy FILE ssh-config DEST", core.ErrInvalid)
 	if err := flags.Parse(args); err != nil || *file == "" {
 		return nil, usage
 	}
@@ -74,6 +76,13 @@ func mcpCommand(e env, args []string) (any, error) {
 			return nil, err
 		}
 		return mcpserver.Call(context.Background(), a, rest[1], arguments)
+	case len(rest) == 2 && rest[0] == "acp":
+		code, err := a.ACP(rest[1])
+		if err != nil { // the output is the agent's: no answer goes there
+			fmt.Fprintf(os.Stderr, "kekkai mcp acp: %v\n", err)
+			return exit(1), nil
+		}
+		return code, nil
 	case len(rest) == 2 && rest[0] == "ssh-config":
 		return sshConfig(e, p, *file, rest[1])
 	case (len(rest) == 2 || len(rest) == 3 && rest[1] == "-alias") && rest[0] == "connect":

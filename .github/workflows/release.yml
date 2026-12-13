@@ -13,9 +13,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check
-      - run: make linux
+      - run: make linux clients
       # build-image.sh goes with the guest it puts into an image.
-      - run: cp tools/build-image.sh bin/linux/ && cd bin/linux && sha256sum kekkai kekkai-guest build-image.sh > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" bin/linux/kekkai bin/linux/kekkai-guest bin/linux/build-image.sh bin/linux/SHA256SUMS --title "$GITHUB_REF_NAME" --generate-notes
+      - run: cp tools/build-image.sh bin/linux/ && cd bin/linux && sha256sum kekkai kekkai-guest build-image.sh kekkai-darwin-arm64 kekkai-linux-arm64 > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" bin/linux/kekkai bin/linux/kekkai-guest bin/linux/build-image.sh bin/linux/kekkai-darwin-arm64 bin/linux/kekkai-linux-arm64 bin/linux/SHA256SUMS --title "$GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

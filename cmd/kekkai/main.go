@@ -604,13 +604,20 @@ type exit int
 func main() {
 	// "kekkai jail <dir> <binary> <kernel> <read-only files> <args...>" is how a VM's monitor
 	// is confined: the Firecracker adapter starts this executable that way, inside new namespaces.
+	if len(os.Args) >= 2 && os.Args[1] == "acp" { // a client's: it needs no data directory here
+		if err := acpClient(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "kekkai acp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 6 && os.Args[1] == "jail" {
 		fmt.Fprintln(os.Stderr, "kekkai:", jail.Enter(os.Args[2], os.Args[3], os.Args[4], strings.Fields(os.Args[5]), os.Args[6:]))
 		os.Exit(1)
 	}
 	dir := flag.String("dir", os.Getenv("KEKKAI_DIR"), "data directory (default $KEKKAI_DIR)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: kekkai [-dir DIR] init|create|start|stop|sleep|destroy|get|list|log|exec|shell|connect|mcp|tick|volume [ID] [...]")
+		fmt.Fprintln(os.Stderr, "usage: kekkai [-dir DIR] init|create|start|stop|sleep|destroy|get|list|log|exec|shell|connect|mcp|tick|volume [ID] [...]; kekkai acp MCP...")
 	}
 	flag.Parse()
 	out := json.NewEncoder(os.Stdout)

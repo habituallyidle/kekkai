@@ -1,4 +1,4 @@
-.PHONY: check test mutants fuse-test lint build linux sdk-test
+.PHONY: check test mutants fuse-test lint build linux clients sdk-test
 
 GOLANGCI_LINT = v2.16.0
 
@@ -30,6 +30,10 @@ build: ## Binaries for this machine, in bin/
 
 linux: ## Static binaries for a Linux x86_64 host, in bin/linux/
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/linux/ ./cmd/...
+
+clients: ## kekkai for the machines a client such as T3 Code runs on (kekkai acp), in bin/linux/
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/linux/kekkai-darwin-arm64 ./cmd/kekkai
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/linux/kekkai-linux-arm64 ./cmd/kekkai
 
 sdk-test: build ## The TypeScript/JavaScript client against the real command (local driver)
 	KEKKAI_BIN=$(CURDIR)/bin/kekkai KEKKAI_GUEST=$(CURDIR)/bin/kekkai-guest node --test sdk/test.mjs
