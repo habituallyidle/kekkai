@@ -248,18 +248,13 @@ func TestALoginReachesTheSandboxesServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// stdout by its length, then stderr to its end: stderr's end comes with the channel's input
-	// ending, and more of it than ssh's window holds is still on the way when stdout is done.
-	bigOut, _ := big.StdoutPipe()
-	bigErr, _ := big.StderrPipe()
-	if err := big.Start("big"); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := io.CopyN(io.Discard, bigOut, 4<<20); err != nil || n != 4<<20 {
-		t.Fatalf("stdout: %d bytes, %v", n, err)
-	}
-	if n, _ := io.Copy(io.Discard, bigErr); n != 8<<20 {
-		t.Fatalf("%d of %d bytes of stderr arrived", n, 8<<20)
+	// Both streams read at once, as clients do: they share the channel's window, so one left
+	// unread holds up the other.
+	var bigOut, bigErr bytes.Buffer
+	big.Stdout, big.Stderr = &bigOut, &bigErr
+	_ = big.Run("big") // its exit status is the stand-in's 7
+	if bigOut.Len() != 4<<20 || bigErr.Len() != 8<<20 {
+		t.Fatalf("%d of %d bytes and %d of %d on stderr arrived", bigOut.Len(), 4<<20, bigErr.Len(), 8<<20)
 	}
 	if w.host.opened != 1 || !strings.Contains(w.log.String(), "logged in to box") {
 		t.Fatalf("opened %d times; log %q", w.host.opened, w.log.String())
