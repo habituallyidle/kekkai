@@ -92,6 +92,8 @@ rex server install ssh://kk-NAME             # Rex, once per sandbox (it ends sa
 
 In Rex's command palette: `examples/rex/kekkai.lua` (its first lines say how) adds Kekkai: Attach…, Shell… and New…, each opening a tab, and Stop…, Sleep…, Destroy… and Add to Rex… (a sandbox as the Rex host kk-NAME).
 
+<p align="center"><img src="assets/rex-palette.png" width="340" alt="Rex's command palette filtered to kekkai, listing Kekkai: New…, Stop…, Shell…, Sleep…, Attach…, Destroy… and Add to Rex…"></p>
+
 T3 Code: Settings → Environments → Add environment → SSH, with either host. It downloads itself from GitHub's releases, so the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`; Rex, `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
 
 ## Develop
