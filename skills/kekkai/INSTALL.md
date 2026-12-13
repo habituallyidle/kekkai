@@ -1,6 +1,6 @@
 # Install Kekkai
 
-For an agent installing Kekkai for a person. You do the work: run every command yourself, read every result yourself, and check each step before the next. The person decides, once, up front; after that they act only where a command needs their password (`sudo`), and then you give them the one exact line to run and check its effect yourself. Ask them for decisions, never for output to paste.
+For an agent installing Kekkai for a person, or the part of it they lack: "set up the kekkai MCP" on a host that already runs Kekkai is this too. You do the work: run every command yourself, read every result yourself, and check each step before the next. The person decides, once, up front; after that they act only where a command needs their password (`sudo`), and then you give them the one exact line to run and check its effect yourself. Ask them for decisions, never for output to paste.
 
 Releases: `https://github.com/habituallyidle/kekkai/releases/latest/download/NAME`, NAME one of `kekkai`, `kekkai-guest`, `build-image.sh`, `SHA256SUMS`. Repository files: `https://raw.githubusercontent.com/habituallyidle/kekkai/main/PATH`.
 
@@ -8,11 +8,13 @@ Releases: `https://github.com/habituallyidle/kekkai/releases/latest/download/NAM
 
 Find out, without changing anything: the OS and architecture (`uname -sm`); on Linux, whether `/dev/kvm` exists and the user can open it, total memory, whether `docker` runs, whether `unshare --user --map-root-user --mount true` succeeds, whether `systemctl --user` answers. Which agent you are, and whether a `claude` command is here.
 
-Done when you can say what this machine can host. Kekkai runs VMs only on x86_64 Linux with KVM.
+What is installed already, here or on the host the person names: `kekkai` on `PATH` or in `~/.local/bin`; a data folder (`$KEKKAI_DIR`, `~/.local/share/kekkai`, or one `kekkai.json` names) where `kekkai -dir DIR list` answers; its images (`DIR/images/*`); a policy file (`~/.config/kekkai/policy.toml`, or one an existing `kekkai mcp` command names); an MCP server running `kekkai mcp` in this agent's configuration (`claude mcp list`); the skill.
+
+Done when you can say what this machine can host, and which steps below are done already. Kekkai runs VMs only on x86_64 Linux with KVM.
 
 ## 2. Plan
 
-Ask every question at once, each with its recommended value first and a line on why. Use your question tool if you have one.
+Skip every step the survey found done, and every question only a skipped step needs: an existing data folder, image or policy is kept as it is, and its values are the plan's. Ask every remaining question at once, each with its recommended value first and a line on why. Use your question tool if you have one.
 
 1. **Where sandboxes run.** Recommended: this machine, when the survey says it can host. Otherwise (a Mac, no KVM) a Linux host the person reaches by `ssh`: ask its name, and run everything below there through `ssh HOST`. With no such host there is nothing to install: say so and stop.
 2. **Data folder.** Recommended `~/.local/share/kekkai`: needs no root.
