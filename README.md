@@ -3,6 +3,10 @@
 
 Firecracker microVM sandboxes for AI agents: create, start, exec, move files, sleep, destroy. No daemon; every command prints JSON.
 
+## Install
+
+Ask your agent: *install kekkai: https://raw.githubusercontent.com/habituallyidle/kekkai/main/skills/kekkai/INSTALL.md*. It asks a few questions, then does the rest. By hand:
+
 ## Run
 
 Linux with KVM and `firecracker` on `PATH`. Release binaries (linux/amd64, with `SHA256SUMS`): `kekkai`, `kekkai-guest`, `build-image.sh`; or `make linux` builds `bin/linux/`.

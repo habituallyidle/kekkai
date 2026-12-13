@@ -1,9 +1,11 @@
 ---
 name: kekkai
-description: Kekkai sandboxes, through `kekkai mcp`'s tools (create, run, session_start…, often prefixed kekkai_). Use when work should run off this machine — untrusted or risky code, a build or test that needs its own Linux box — or when handing a task to a coding agent on a machine of its own.
+description: Kekkai sandboxes, through `kekkai mcp`'s tools (create, run, session_start…, often prefixed kekkai_). Use when work should run off this machine — untrusted or risky code, a build or test that needs its own Linux box — when handing a task to a coding agent on a machine of its own, or to install Kekkai.
 ---
 
 # Kekkai sandboxes
+
+To install or set Kekkai up, follow [INSTALL.md](INSTALL.md) instead.
 
 A sandbox is a small VM with its own disk, reachable only through these tools. It keeps running, files and all, until it is stopped or destroyed. What it may be (images, sizes, the hosts it reaches, the secrets it may be given) is the host's policy: `offer()` says it, and nothing beyond it can be asked for.
 
