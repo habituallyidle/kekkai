@@ -12,6 +12,10 @@ mkdir -p "$keys" && chmod 700 "$HOME/.ssh" "$keys"
 # The keys let in are this boot's. They are public, and sshd takes them only from a folder that
 # nobody else can write to, so they go beside the host key and not to /tmp.
 printf '%s\n' "${SSH_AUTHORIZED_KEYS:-}" > "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys"
+# What a client installs for itself over ssh goes to ~/.local/bin (`rex server install`), and its
+# next login runs it by name, in a shell that reads no profile: that folder comes first.
+case :$PATH: in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin:$PATH ;; esac
+export PATH
 # The environment has the sandbox's secrets: its config is made in memory, at each boot.
 run=$(mktemp -d)
 python3 - "$run/sshd_config" "$keys/ssh_host_ed25519_key" "$HOME/.ssh/authorized_keys" <<'PY'

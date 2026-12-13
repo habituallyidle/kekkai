@@ -1,0 +1,52 @@
+#!/bin/sh
+# session: an image's program for `session = "session"` in a policy (see policy.toml here). The
+# sandbox's one agent session, Claude Code in tmux, so that it outlives whoever looks at it: a
+# terminal that goes away detaches, and the agent works on. Needs tmux.
+#
+#   session attach         sit down at it (ssh -t HOST session attach); when none runs, start one
+#                          where the last one worked (else $HOME), continuing its last conversation
+#   session start [DIR]    start one in the background, on the prompt given on standard input
+#                          (empty: none); exit 3 when one already runs
+#   session screen [N]     what its terminal shows, with N lines (default 200) of what scrolled off
+#   session send           type standard input into it, then Enter
+#
+# $SESSION_PROGRAM replaces `claude`: another agent, or a test.
+set -eu
+name=agent
+last=$HOME/.session-dir
+# A terminal this machine has no description of: say the common one instead.
+infocmp "${TERM:-}" >/dev/null 2>&1 || TERM=xterm-256color
+export TERM
+running() { tmux has-session -t "=$name" 2>/dev/null; }
+
+# launch DIR [ARG...]: a new session, detached.
+launch() {
+  dir=$1; shift
+  mkdir -p "$dir"; printf '%s\n' "$dir" > "$last"
+  set -- ${SESSION_PROGRAM:-claude} "$@"
+  # Several words: tmux runs them as they are, no shell reads the prompt.
+  tmux new-session -d -s "$name" -x 200 -y 50 -c "$dir" "$@"
+}
+
+case ${1:-attach} in
+  attach)
+    if ! running; then
+      dir=$(cat "$last" 2>/dev/null || echo "$HOME")
+      # Claude Code keeps a folder's conversations under a name made of its path.
+      kept=$HOME/.claude/projects/$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')
+      if [ -z "${SESSION_PROGRAM:-}" ] && ls "$kept"/*.jsonl >/dev/null 2>&1; then launch "$dir" --continue; else launch "$dir"; fi
+    fi
+    exec tmux attach-session -t "=$name" ;;
+  start)
+    running && { echo "a session already runs in this sandbox: look at it (screen) or type into it (send)" >&2; exit 3; }
+    prompt=$(cat)
+    # After --, a prompt that begins with a dash is still the prompt.
+    if [ -n "$prompt" ]; then launch "${2:-$HOME}" -- "$prompt"; else launch "${2:-$HOME}"; fi ;;
+  screen)
+    running || { echo "no session runs in this sandbox" >&2; exit 4; }
+    tmux capture-pane -p -t "=$name:" -S "-${2:-200}" ;;
+  send)
+    running || { echo "no session runs in this sandbox" >&2; exit 4; }
+    tmux load-buffer -b typed - && tmux paste-buffer -p -d -b typed -t "=$name:" && sleep 0.2 && tmux send-keys -t "=$name:" Enter ;;
+  *) sed -n '2,13p' "$0" | cut -c3- >&2; exit 2 ;;
+esac

@@ -112,7 +112,7 @@ func Init(agentArgs func() []string) error {
 	if os.MkdirAll("/dev/pts", 0o755) == nil {
 		_ = unix.Mount("devpts", "/dev/pts", "devpts", unix.MS_NOSUID|unix.MS_NOEXEC, "gid=5,ptmxmode=0666,mode=0620")
 	}
-	_ = os.Chmod("/tmp", 0o1777)
+	_ = unix.Chmod("/tmp", 0o1777) // os.Chmod would drop the sticky bit: it takes only os.ModeSticky
 	_ = unix.Sethostname([]byte("kekkai"))
 	loopbackUp()
 	if os.MkdirAll("/work", 0o755) == nil {

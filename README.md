@@ -107,7 +107,14 @@ ssh kk-NAME
 rex hosts add kk-NAME ssh://kk-NAME
 ```
 
-T3 Code: Settings → Environments → Add environment → SSH, with either host.
+Each client brings its own server, kept in the sandbox's home (`~/.local/bin` comes first on a login's `PATH`):
+
+```sh
+ssh -t kk-NAME session attach                # the agent's session (examples/session); in Rex: rex run -- ssh -t kk-NAME session attach
+rex server install ssh://kk-NAME             # Rex, once per sandbox (it ends saying there is no systemd: rex -S starts the server)
+```
+
+T3 Code: Settings → Environments → Add environment → SSH, with either host. It downloads itself from GitHub's releases, so the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`; Rex, `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
 
 ## Develop
 

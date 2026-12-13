@@ -47,13 +47,15 @@ Done when `kekkai -dir DIR list` prints `[]`.
 
 ## 5. Image
 
-Build from this Dockerfile, adding `openssh-server` to the packages and the `COPY` line when ssh is on:
+Build from this Dockerfile, beside copies of `examples/session` and `examples/ssh-server` (mode 755). Without ssh, leave out `openssh-server` and the `ssh-server` line; without an agent session, `tmux`, Claude Code and the `session` line:
 
 ```Dockerfile
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 nodejs npm \
- && rm -rf /var/lib/apt/lists/* && groupadd -g 1000 agent && useradd -u 1000 -g 1000 -d /work -s /bin/bash agent
-# ssh: COPY ssh-server /usr/local/bin/ssh-server   (examples/ssh-server, mode 755)
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 nodejs npm tmux openssh-server \
+ && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && groupadd -g 1000 agent && useradd -u 1000 -g 1000 -d /work -s /bin/bash agent
+RUN HOME=/opt/claude bash -c "curl -fsSL https://claude.ai/install.sh | bash" \
+ && ln -s "$(readlink -f /opt/claude/.local/bin/claude)" /usr/local/bin/claude && chmod -R a+rX /opt/claude
+COPY session ssh-server /usr/local/bin/
 ```
 
 `docker build -t kekkai-dev .`, then `sh build-image.sh kekkai-dev ~/.local/bin/kekkai-guest DIR/images dev 4096`.
@@ -73,7 +75,21 @@ kekkai -dir DIR destroy probe
 3. **Skill.** The folder `skills/kekkai` (`SKILL.md`, `INSTALL.md`) where the harness reads skills, as a folder `kekkai`. A harness without skills: the folder anywhere stable, and one line in the instructions file it reads (`AGENTS.md`, or its own): "Before using the kekkai tools, read PATH/SKILL.md."
 4. **Ssh**, when on: the image needs `openssh-server` and `ssh-server` (step 5); an existing image without `/usr/local/bin/ssh-server` is built again, under its own name, and the sandboxes made from it are made again. Add `[images.dev.ssh]` to the policy (`program = "ssh-server"`, `port = 2222`, `user = "agent"`, `authorized_keys = "~/.ssh/authorized_keys"`, which must list the person's key). For `ssh-config`: write the output of `KEKKAI -dir DIR mcp -policy POLICY ssh-config HOST` (run where Kekkai is; HOST is how the person's machine reaches it with `ssh`) to `~/.ssh/kekkai.config` on their machine, and `Include ~/.ssh/kekkai.config` as the first line of `~/.ssh/config`. For the gateway: a `systemctl --user` service running `KEKKAI -dir DIR mcp -policy POLICY -ssh :2222`, with `loginctl enable-linger` so it runs with no one logged in.
 
-Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hello", command: "uname -a")`, then `destroy(name: "hello")` all succeed. With ssh on, `ssh kk-hello true` (gateway: `ssh -p 2222 hello@HOST true`) succeeds too, before the destroy.
+Ssh is how the person's own tools reach a sandbox, each bringing its own server, which stays in the sandbox's home until it is destroyed:
+
+- **A terminal**: `ssh kk-NAME`; its agent session: `ssh -t kk-NAME session attach` (gateway: `ssh -t -p 2222 NAME@HOST session attach`). Rex in a new tab: `rex run -- ssh -t kk-NAME session attach`.
+- **Rex**: `rex server install ssh://kk-NAME`, once per sandbox. It installs Rex in `~/.local/bin`, then says it found no systemd to start a server at boot: a sandbox has none, and `rex -S ssh://kk-NAME …` starts one when it connects. `rex hosts add kk-NAME ssh://kk-NAME` names it. Rex downloads itself: the image's `egress` needs `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
+- **T3 Code**: Settings → Environments → Add environment → SSH, host `kk-NAME`. It installs itself from GitHub's releases: the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`.
+
+Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hello", command: "uname -a")`, then `destroy(name: "hello")` all succeed. With ssh on, before the destroy (gateway: `-p 2222 hello@HOST` for `kk-hello`):
+
+```sh
+ssh kk-hello true
+ssh kk-hello stat -c %a /tmp                        # 1777
+rex server install --yes ssh://kk-hello; rex -S ssh://kk-hello ls     # when the person uses Rex: a table, not "rex was not found"
+ssh -f -N -o ExitOnForwardFailure=yes -L 2999:127.0.0.1:2222 kk-hello && ssh-keyscan -p 2999 127.0.0.1 | grep -q ed25519   # port forwards, which T3 Code needs
+pkill -f 'L 2999:127.0.0.1:2222'
+```
 
 ## 7. Report
 
