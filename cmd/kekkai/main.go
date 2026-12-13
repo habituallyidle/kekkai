@@ -414,6 +414,14 @@ func initHost(dir string, args []string) (any, error) {
 			}
 		}
 	}
+	if cfg.Driver == "firecracker" { // kept absolute: a service or ssh's ProxyCommand runs without the login PATH
+		if cfg.Firecracker, err = exec.LookPath(cfg.Firecracker); err != nil {
+			return nil, fmt.Errorf("firecracker: %w", err)
+		}
+		if cfg.Firecracker, err = filepath.Abs(cfg.Firecracker); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -624,6 +632,9 @@ func main() {
 		_, code := httpapi.Code(err)
 		fmt.Fprintf(os.Stderr, "kekkai connect: %v (%s)\n", err, code)
 		os.Exit(1)
+	}
+	if errors.Is(err, flag.ErrHelp) { // asked for: the flags are printed, nothing failed
+		os.Exit(0)
 	}
 	if err != nil {
 		fail(err)

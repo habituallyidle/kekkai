@@ -12,10 +12,10 @@ mem_mib = 1024         # what a sandbox gets unless asked for other
 max_mem_mib = 4096
 vcpus = 1
 max_vcpus = 2
-# Claude Code: api.anthropic.com, claude.ai, claude.com, platform.claude.com. release-assets.githubusercontent.com:
+# Claude Code: api.anthropic.com, claude.ai, claude.com, platform.claude.com. *.githubusercontent.com: raw files, and
 # where GitHub sends a release download (gh release download, T3 Code). Rex installs itself from *.superlogical.com.
 egress = ["api.anthropic.com", "claude.ai", "claude.com", "platform.claude.com",
-  "github.com", "*.github.com", "release-assets.githubusercontent.com",
+  "github.com", "*.github.com", "*.githubusercontent.com",
   "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
   "pkgs.superlogical.com", "blob.superlogical.com", "dl.superlogical.com"]
 services = []          # host services, by the names kekkai init -service gave them
