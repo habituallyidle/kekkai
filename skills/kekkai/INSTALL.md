@@ -19,8 +19,8 @@ Skip every step the survey found done, and every question only a skipped step ne
 1. **Where sandboxes run.** Recommended: this machine, when the survey says it can host. Otherwise (a Mac, no KVM) a Linux host the person reaches by `ssh`: ask its name, and run everything below there through `ssh HOST`. With no such host there is nothing to install: say so and stop.
 2. **Data folder.** Recommended `~/.local/share/kekkai`: needs no root.
 3. **Memory for all sandboxes together.** Recommended half the host's memory, and 2048 MiB for the largest one.
-4. **The image.** Recommended `dev`: Debian with git, curl, Python and Node (below), 4096 MiB of disk.
-5. **What sandboxes may reach.** Recommended `github.com`, `*.github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`. Anything else is refused.
+4. **The image.** Recommended `dev`: Debian with git, curl, Python, Node and Claude Code (below), 6144 MiB of disk.
+5. **What sandboxes may reach.** Recommended: Claude Code's `api.anthropic.com`, `claude.ai`, `claude.com`, `platform.claude.com`; then `github.com`, `*.github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`; with Rex, `pkgs.superlogical.com`, `blob.superlogical.com`, `dl.superlogical.com`. Anything else is refused.
 6. **Which agents use it.** Recommended: this agent, through `kekkai mcp` and the skill. Ssh into sandboxes, for Rex or T3 Code: recommended off; on only if the person uses one. Then which way: recommended `ssh-config`, a `Host kk-*` block on their machine, which opens no port; or the gateway, a service on the host's port 2222 that every device reaches with nothing set up, for someone on several machines.
 
 Then show the plan as a short list of what will be installed and changed where, and go on when the person agrees.
@@ -47,7 +47,7 @@ Done when `kekkai -dir DIR list` prints `[]`.
 
 ## 5. Image
 
-Build from this Dockerfile, beside copies of `examples/session` and `examples/ssh-server` (mode 755). Without ssh, leave out `openssh-server` and the `ssh-server` line; without an agent session, `tmux`, Claude Code and the `session` line:
+Build from this Dockerfile, beside copies of `examples/session` and `examples/ssh-server` (mode 755), `examples/claude.json` and `examples/managed-settings.json`: Claude Code starts without its first-run questions, without asking for permissions (the sandbox is the boundary) and without updating itself. Without ssh, leave out `openssh-server` and the `ssh-server` line; without an agent session, `tmux`, Claude Code and the lines after `ssh-server`:
 
 ```Dockerfile
 FROM debian:bookworm-slim
@@ -56,9 +56,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN HOME=/opt/claude bash -c "curl -fsSL https://claude.ai/install.sh | bash" \
  && ln -s "$(readlink -f /opt/claude/.local/bin/claude)" /usr/local/bin/claude && chmod -R a+rX /opt/claude
 COPY session ssh-server /usr/local/bin/
+COPY managed-settings.json /etc/claude-code/managed-settings.json
+COPY --chown=1000:1000 claude.json /work/.claude.json
 ```
 
-`docker build -t kekkai-dev .`, then `sh build-image.sh kekkai-dev ~/.local/bin/kekkai-guest DIR/images dev 4096`.
+`docker build -t kekkai-dev .`, then `sh build-image.sh kekkai-dev ~/.local/bin/kekkai-guest DIR/images dev 6144`.
 
 Done when this passes and leaves nothing behind:
 
@@ -70,16 +72,24 @@ kekkai -dir DIR destroy probe
 
 ## 6. Agents
 
-1. **Policy.** Write `~/.config/kekkai/policy.toml` from `examples/policy.toml`, with the image, sizes and hosts of the plan, and no secrets. A secret is added later by name in the policy, its value an environment variable of the `kekkai mcp` process.
-2. **MCP.** Register a stdio MCP server named `kekkai` in the harness's configuration, the harness's own way (its CLI, or its config file). Its command: `KEKKAI -dir DIR mcp -policy POLICY`, every path absolute. With a remote host: `ssh HOST KEKKAI -dir DIR mcp -policy POLICY`, KEKKAI the full path there, since ssh's own `PATH` may leave out `~/.local/bin`. A harness that takes only MCP over HTTP: `kekkai mcp -listen` with `$KEKKAI_MCP_TOKEN` (the README), as a service of the host.
+1. **Policy.** Write `~/.config/kekkai/policy.toml` from `examples/policy.toml`, with the image, sizes and hosts of the plan. Its secrets are names; their values are environment variables of the `kekkai mcp` process, kept on the host in `~/.config/kekkai/secrets.env` (mode 600, `NAME=value` lines), which only the person writes:
+   - **Claude Code's sign-in**, for the agent sessions: the person runs `claude setup-token` on their own machine (a long-lived token of their Claude subscription), then on the host `umask 077; mkdir -p ~/.config/kekkai; cat >> ~/.config/kekkai/secrets.env` and types `CLAUDE_CODE_OAUTH_TOKEN=` and the token, Enter, Ctrl-D. Never ask for the token, never print the file: check it with `grep -c '^CLAUDE_CODE_OAUTH_TOKEN=' ~/.config/kekkai/secrets.env`. Without it, leave `CLAUDE_CODE_OAUTH_TOKEN` out of `default_secrets`.
+   - The same way, `GH_TOKEN` when the person wants sandboxes to push.
+2. **MCP.** On the host, `~/.local/bin/kekkai-mcp` (mode 755), which gives `kekkai mcp` the secrets:
+   ```sh
+   #!/bin/sh
+   set -a; [ ! -r "$HOME/.config/kekkai/secrets.env" ] || . "$HOME/.config/kekkai/secrets.env"; set +a
+   exec KEKKAI -dir DIR mcp -policy POLICY "$@"
+   ```
+   KEKKAI, DIR and POLICY absolute. Register a stdio MCP server named `kekkai` in the harness's configuration, the harness's own way (its CLI, or its config file), with the command `WRAPPER` (that file's absolute path), or with a remote host `ssh HOST WRAPPER`. A harness that takes only MCP over HTTP: `WRAPPER -listen ADDR` with `$KEKKAI_MCP_TOKEN` (the README), as a service of the host.
 3. **Skill.** The folder `skills/kekkai` (`SKILL.md`, `INSTALL.md`) where the harness reads skills, as a folder `kekkai`. A harness without skills: the folder anywhere stable, and one line in the instructions file it reads (`AGENTS.md`, or its own): "Before using the kekkai tools, read PATH/SKILL.md."
-4. **Ssh**, when on: the image needs `openssh-server` and `ssh-server` (step 5); an existing image without `/usr/local/bin/ssh-server` is built again, under its own name, and the sandboxes made from it are made again. Add `[images.dev.ssh]` to the policy (`program = "ssh-server"`, `port = 2222`, `user = "agent"`, `authorized_keys = "~/.ssh/authorized_keys"`, which must list the person's key). For `ssh-config`: write the output of `KEKKAI -dir DIR mcp -policy POLICY ssh-config HOST` (run where Kekkai is; HOST is how the person's machine reaches it with `ssh`) to `~/.ssh/kekkai.config` on their machine, and `Include ~/.ssh/kekkai.config` as the first line of `~/.ssh/config`. For the gateway: a `systemctl --user` service running `KEKKAI -dir DIR mcp -policy POLICY -ssh :2222`, with `loginctl enable-linger` so it runs with no one logged in.
+4. **Ssh**, when on: the image needs `openssh-server` and `ssh-server` (step 5); an existing image without `/usr/local/bin/ssh-server` is built again, under its own name, and the sandboxes made from it are made again. Add `[images.dev.ssh]` to the policy (`program = "ssh-server"`, `port = 2222`, `user = "agent"`, `authorized_keys = "~/.ssh/authorized_keys"`, which must list the person's key). For `ssh-config`: write the output of `KEKKAI -dir DIR mcp -policy POLICY ssh-config HOST` (run where Kekkai is; HOST is how the person's machine reaches it with `ssh`) to `~/.ssh/kekkai.config` on their machine, and `Include ~/.ssh/kekkai.config` as the first line of `~/.ssh/config`. For the gateway: a `systemctl --user` service running `WRAPPER -ssh :2222`, with `loginctl enable-linger` so it runs with no one logged in.
 
 Ssh is how the person's own tools reach a sandbox, each bringing its own server, which stays in the sandbox's home until it is destroyed:
 
 - **A terminal**: `ssh kk-NAME`; its agent session: `ssh -t kk-NAME session attach` (gateway: `ssh -t -p 2222 NAME@HOST session attach`). Rex in a new tab: `rex run -- ssh -t kk-NAME session attach`.
-- **Rex's command palette** (ssh-config only): `examples/rex/kekkai.lua` copied to `~/.config/rex/kekkai.lua`, and in `~/.config/rex/init.lua` the line `require("kekkai").setup{ call = { "ssh", "HOST", "KEKKAI", "-dir", "DIR", "mcp", "-policy", "POLICY" } }`, the words of the MCP command of step 2 (paths absolute). `rex config check`, then `rex config reload`. It adds Kekkai: Attach…, Shell… and New…, each a new tab, and Stop…, Sleep… and Destroy… (which asks first).
-- **Rex**: `rex server install ssh://kk-NAME`, once per sandbox. It installs Rex in `~/.local/bin`, then says it found no systemd to start a server at boot: a sandbox has none, and `rex -S ssh://kk-NAME …` starts one when it connects. `rex hosts add kk-NAME ssh://kk-NAME` names it. Rex downloads itself: the image's `egress` needs `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
+- **Rex's command palette** (ssh-config only): `examples/rex/kekkai.lua` copied to `~/.config/rex/kekkai.lua`, and in `~/.config/rex/init.lua` the line `require("kekkai").setup{ call = { "ssh", "HOST", "WRAPPER" }, rex_hosts = true }`, the words of the MCP command of step 2. `rex config check`, then `rex config reload`. It adds Kekkai: Attach…, Shell… and New…, each a new tab, and Stop…, Sleep… and Destroy… (which asks first).
+- **Rex**: with the palette's `rex_hosts = true`, New… makes each sandbox a Rex host `kk-NAME`, Add to Rex… does it for one made otherwise, and Destroy… removes the host. By hand: `rex server install ssh://kk-NAME` once per sandbox, then `rex hosts add kk-NAME ssh://kk-NAME`. The install says it found no systemd to start a server at boot: a sandbox has none, and `rex -S kk-NAME …` starts one when it connects. Rex downloads itself: the image's `egress` needs `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
 - **T3 Code**: Settings → Environments → Add environment → SSH, host `kk-NAME`. It installs itself from GitHub's releases: the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`.
 
 Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hello", command: "uname -a")`, then `destroy(name: "hello")` all succeed. With ssh on, before the destroy (gateway: `-p 2222 hello@HOST` for `kk-hello`):

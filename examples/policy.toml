@@ -7,16 +7,22 @@ default_image = "dev"
 # instructions = "..."  what MCP clients are told; left out, Kekkai's own words
 
 [images.dev]           # an image of this host's (kekkai's DIR/images/dev, tools/build-image.sh)
-about = "Debian with git, Node and Python. The home is where to work."
+about = "Debian with git, Node, Python and Claude Code. The home is where to work."
 mem_mib = 1024         # what a sandbox gets unless asked for other
 max_mem_mib = 4096
 vcpus = 1
 max_vcpus = 2
-# release-assets.githubusercontent.com: where GitHub sends a release download (gh release download, T3 Code)
-egress = ["github.com", "*.github.com", "release-assets.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]
+# Claude Code: api.anthropic.com, claude.ai, claude.com, platform.claude.com. release-assets.githubusercontent.com:
+# where GitHub sends a release download (gh release download, T3 Code). Rex installs itself from *.superlogical.com.
+egress = ["api.anthropic.com", "claude.ai", "claude.com", "platform.claude.com",
+  "github.com", "*.github.com", "release-assets.githubusercontent.com",
+  "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
+  "pkgs.superlogical.com", "blob.superlogical.com", "dl.superlogical.com"]
 services = []          # host services, by the names kekkai init -service gave them
-secrets = ["GH_TOKEN"] # from this process's environment, by name, to the sandbox's
-default_secrets = []
+# From this process's environment, by name, to the sandbox's: Claude Code's sign-in (claude setup-token)
+# for every sandbox, a GitHub token when asked for.
+secrets = ["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"]
+default_secrets = ["CLAUDE_CODE_OAUTH_TOKEN"]
 shares = []            # host folders every sandbox gets, "NAME:ro" or "NAME:rw" (kekkai init -share)
 env = { LANG = "C.UTF-8" }
 session = "session"    # the image's program that keeps an agent's session (examples/session)
