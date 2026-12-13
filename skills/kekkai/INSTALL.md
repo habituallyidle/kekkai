@@ -78,6 +78,7 @@ kekkai -dir DIR destroy probe
 Ssh is how the person's own tools reach a sandbox, each bringing its own server, which stays in the sandbox's home until it is destroyed:
 
 - **A terminal**: `ssh kk-NAME`; its agent session: `ssh -t kk-NAME session attach` (gateway: `ssh -t -p 2222 NAME@HOST session attach`). Rex in a new tab: `rex run -- ssh -t kk-NAME session attach`.
+- **Rex's command palette** (ssh-config only): `examples/rex/kekkai.lua` copied to `~/.config/rex/kekkai.lua`, and in `~/.config/rex/init.lua` the line `require("kekkai").setup{ call = { "ssh", "HOST", "KEKKAI", "-dir", "DIR", "mcp", "-policy", "POLICY" } }`, the words of the MCP command of step 2 (paths absolute). `rex config check`, then `rex config reload`. It adds Kekkai: Attach…, Shell… and New…, each a new tab.
 - **Rex**: `rex server install ssh://kk-NAME`, once per sandbox. It installs Rex in `~/.local/bin`, then says it found no systemd to start a server at boot: a sandbox has none, and `rex -S ssh://kk-NAME …` starts one when it connects. `rex hosts add kk-NAME ssh://kk-NAME` names it. Rex downloads itself: the image's `egress` needs `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
 - **T3 Code**: Settings → Environments → Add environment → SSH, host `kk-NAME`. It installs itself from GitHub's releases: the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`.
 
@@ -87,6 +88,7 @@ Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hell
 ssh kk-hello true
 ssh kk-hello stat -c %a /tmp                        # 1777
 rex server install --yes ssh://kk-hello; rex -S ssh://kk-hello ls     # when the person uses Rex: a table, not "rex was not found"
+rex do kekkai_shell name=hello                      # with the palette module: a tab at hello's prompt (agent@kekkai), no error above it
 ssh -f -N -o ExitOnForwardFailure=yes -L 2999:127.0.0.1:2222 kk-hello && ssh-keyscan -p 2999 127.0.0.1 | grep -q ed25519   # port forwards, which T3 Code needs
 pkill -f 'L 2999:127.0.0.1:2222'
 ```
