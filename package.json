@@ -1,0 +1,10 @@
+{
+  "name": "@habituallyidle/kekkai",
+  "version": "0.1.0",
+  "description": "Client for the Kekkai sandbox runtime",
+  "private": true,
+  "type": "module",
+  "exports": { ".": { "types": "./sdk/index.d.ts", "default": "./sdk/index.js" } },
+  "files": ["sdk/index.js", "sdk/index.d.ts"],
+  "engines": { "node": ">=20" }
+}

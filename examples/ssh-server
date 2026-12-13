@@ -1,0 +1,36 @@
+#!/bin/sh
+# ssh-server: an image's program for `[images.NAME.ssh]` in a policy (see policy.toml here).
+# sshd on 127.0.0.1:$SSH_PORT, which only `kekkai mcp connect` reaches; started again if it
+# ends, so the sandbox runs until it is stopped. It runs as the sandbox's user, the one login,
+# lets in the keys in $SSH_AUTHORIZED_KEYS, and gives every login the sandbox's environment
+# (the proxy, the secrets), which sshd would otherwise leave out. Needs sshd and python3.
+set -eu
+# The host key is made once and kept on the disk: the sandbox is the same host after a reboot.
+keys=$HOME/.ssh/host
+mkdir -p "$keys" && chmod 700 "$HOME/.ssh" "$keys"
+[ -s "$keys/ssh_host_ed25519_key" ] || ssh-keygen -q -t ed25519 -N '' -C "$(hostname)" -f "$keys/ssh_host_ed25519_key"
+# The keys let in are this boot's. They are public, and sshd takes them only from a folder that
+# nobody else can write to, so they go beside the host key and not to /tmp.
+printf '%s\n' "${SSH_AUTHORIZED_KEYS:-}" > "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys"
+# The environment has the sandbox's secrets: its config is made in memory, at each boot.
+run=$(mktemp -d)
+python3 - "$run/sshd_config" "$keys/ssh_host_ed25519_key" "$HOME/.ssh/authorized_keys" <<'PY'
+import os, sys
+config, host_key, authorized = sys.argv[1:]
+lines = [f"Port {os.environ.get('SSH_PORT', '2222')}", "ListenAddress 127.0.0.1", f"HostKey {host_key}",
+         f"AuthorizedKeysFile {authorized}", "PasswordAuthentication no", "KbdInteractiveAuthentication no",
+         "UsePAM no", "PidFile none", "PrintMotd no", "Subsystem sftp internal-sftp"]
+# What sshd sets itself, or what only this program needs.
+skip = {"HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "SHLVL", "_", "TERM", "SSH_AUTHORIZED_KEYS", "SSH_PORT"}
+for name, value in sorted(os.environ.items()):
+    # SetEnv takes one line, and a quoted value that has no quote of its own.
+    if name not in skip and name.replace("_", "").isalnum() and not any(c in value for c in '"\n\r\\'):
+        lines.append(f'SetEnv {name}="{value}"')
+with open(config, "w") as file:
+    os.fchmod(file.fileno(), 0o600)
+    file.write("\n".join(lines) + "\n")
+PY
+while true; do
+  /usr/sbin/sshd -D -e -f "$run/sshd_config" || true
+  sleep 1
+done

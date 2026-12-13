@@ -1,0 +1,21 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make check
+      - run: make linux
+      # build-image.sh goes with the guest it puts into an image.
+      - run: cp tools/build-image.sh bin/linux/ && cd bin/linux && sha256sum kekkai kekkai-guest build-image.sh > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" bin/linux/kekkai bin/linux/kekkai-guest bin/linux/build-image.sh bin/linux/SHA256SUMS --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

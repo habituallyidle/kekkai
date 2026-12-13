@@ -1,0 +1,10 @@
+# The hexagon itself is enforced by arch_test.go, which runs with the tests and needs no tool.
+version: "2"
+linters:
+  enable:
+    - errorlint
+    - gocritic
+    - misspell
+    - nilerr
+    - unconvert
+    - unparam

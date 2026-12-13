@@ -1,0 +1,25 @@
+# A policy for `kekkai mcp -policy examples/policy.toml`: what its callers may ask for. They choose
+# among what is named here and add nothing. Every key is in internal/policy/policy.go.
+
+prefix = "agent-"      # every sandbox made through it is agent-NAME; no other sandbox is in reach
+max_sandboxes = 4      # at once, running or not
+default_image = "dev"
+# instructions = "..."  what MCP clients are told; left out, Kekkai's own words
+
+[images.dev]           # an image of this host's (kekkai's DIR/images/dev, tools/build-image.sh)
+about = "Debian with git, Node and Python. The home is where to work."
+mem_mib = 1024         # what a sandbox gets unless asked for other
+max_mem_mib = 4096
+vcpus = 1
+max_vcpus = 2
+egress = ["github.com", "*.github.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]
+services = []          # host services, by the names kekkai init -service gave them
+secrets = ["GH_TOKEN"] # from this process's environment, by name, to the sandbox's
+default_secrets = []
+env = { LANG = "C.UTF-8" }
+# session = "session"  # the image's program that keeps an agent's session (start, screen, send)
+
+# [images.dev.ssh]     # sshd in the sandbox, for `ssh` through `kekkai mcp connect`
+# program = "ssh-server"
+# port = 2222
+# authorized_keys = "~/.ssh/authorized_keys"
