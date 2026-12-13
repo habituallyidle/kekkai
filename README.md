@@ -7,11 +7,11 @@ Firecracker microVM sandboxes for AI agents: create, start, exec, move files, sl
 
 ## Install
 
-Ask your agent: *install kekkai: https://raw.githubusercontent.com/habituallyidle/kekkai/main/skills/kekkai/INSTALL.md*. It asks a few questions, then does the rest. By hand:
+Ask your agent: *install kekkai: https://raw.githubusercontent.com/habituallyidle/kekkai/main/skills/kekkai/INSTALL.md*. It asks a few questions, then does the rest: host checks, images, policy, MCP, and ssh for your own tools.
 
 ## Run
 
-Linux with KVM and `firecracker` on `PATH`. Release binaries (linux/amd64, with `SHA256SUMS`): `kekkai`, `kekkai-guest`, `build-image.sh`; or `make linux` builds `bin/linux/`.
+Linux with KVM and `firecracker` on `PATH`. Release binaries (linux/amd64, with `SHA256SUMS`): `kekkai`, `kekkai-guest`, `build-image.sh`; or `make linux`.
 
 ```sh
 export KEKKAI_DIR=DIR
@@ -24,9 +24,7 @@ kekkai shell box
 kekkai destroy box
 ```
 
-All commands: top of `cmd/kekkai/main.go`.
-
-Host folders: `init -share NAME=/PATH` offers one; a spec's `"shares":["NAME:ro"]` (or `:rw`) mounts it at `/shares/NAME` (firecracker; the host enforces the mode).
+All commands: top of `cmd/kekkai/main.go`. Host folders: `init -share NAME=/PATH`, then `"shares":["NAME:ro"]` (or `:rw`) in a spec mounts it at `/shares/NAME`.
 
 Node (`npm install github:habituallyidle/kekkai`; types in `sdk/index.d.ts`):
 
@@ -50,51 +48,21 @@ echo '{"name":"box"}' | kekkai -dir DIR mcp -policy FILE call create   # one too
 
 Skill for the agent: `skills/kekkai`, where your harness reads skills, or named in its `AGENTS.md`.
 
-## SSH, Rex, T3 Code
+## Your own tools
 
-An image with `openssh-server` and `examples/ssh-server` in it, and this in the policy, makes its sandboxes ssh hosts for the keys of `authorized_keys`:
-
-```toml
-[images.dev.ssh]
-program = "ssh-server"
-port = 2222          # inside the sandbox
-user = "agent"       # the image's account
-authorized_keys = "~/.ssh/authorized_keys"
-```
-
-A stopped or sleeping sandbox is started for the login. Two ways in:
-
-**Gateway** (optional): one port on the host, no client setup. The login name is the sandbox.
+With ssh on (a policy's `[images.NAME.ssh]`, and `examples/ssh-server` in the image), each sandbox is an ssh host `kk-NAME`, started if it was stopped or asleep. Each tool brings its own server:
 
 ```sh
-kekkai -dir DIR mcp -policy FILE -ssh :2222   # add -listen ADDR to serve MCP from the same process
-ssh -p 2222 NAME@HOST
-rex hosts add NAME ssh://NAME@HOST:2222
+ssh kk-NAME                          # a shell
+ssh -t kk-NAME session attach        # its agent's session (examples/session)
+rex server install ssh://kk-NAME     # then rex -S kk-NAME …
 ```
 
-Run it as a service of the host. Its host key is `DIR/ssh/host`. Your key must be a plain line (no options). Agent and X11 forwarding are refused. Sandboxes made before v0.5.0 must be made again to be reached through it.
-
-**ssh-config**: no open port, one block per client (OpenSSH 9.6+).
-
-```sh
-ssh HOST kekkai -dir DIR mcp -policy FILE ssh-config HOST > ~/.ssh/kekkai.config
-# first line of ~/.ssh/config: Include ~/.ssh/kekkai.config
-ssh kk-NAME
-rex hosts add kk-NAME ssh://kk-NAME
-```
-
-Each client brings its own server, kept in the sandbox's home (`~/.local/bin` comes first on a login's `PATH`):
-
-```sh
-ssh -t kk-NAME session attach                # the agent's session (examples/session); in Rex: rex run -- ssh -t kk-NAME session attach
-rex server install ssh://kk-NAME             # Rex, once per sandbox (it ends saying there is no systemd: rex -S starts the server)
-```
-
-In Rex's command palette: `examples/rex/kekkai.lua` (its first lines say how) adds Kekkai: Attach…, Shell… and New…, each opening a tab, and Stop…, Sleep…, Destroy… and Add to Rex… (a sandbox as the Rex host kk-NAME).
+T3 Code: an SSH environment `kk-NAME`. Rex: `examples/rex/kekkai.lua` puts sandboxes in the command palette.
 
 <p align="center"><img src="assets/rex-palette.png" width="340" alt="Rex's command palette filtered to kekkai, listing Kekkai: New…, Stop…, Shell…, Sleep…, Attach…, Destroy… and Add to Rex…"></p>
 
-T3 Code: Settings → Environments → Add environment → SSH, with either host. It downloads itself from GitHub's releases, so the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`; Rex, `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
+Setup, the gateway (one port, no client config) and the hosts each tool must reach: [INSTALL.md](skills/kekkai/INSTALL.md), section 6.
 
 ## Develop
 
