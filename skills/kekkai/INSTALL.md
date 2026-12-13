@@ -6,7 +6,7 @@ Releases: `https://github.com/habituallyidle/kekkai/releases/latest/download/NAM
 
 ## 1. Survey
 
-Find out, without changing anything: the OS and architecture (`uname -sm`); on Linux, whether `/dev/kvm` exists and the user can open it, total memory, whether `docker` runs, whether `unshare --user --map-root-user --mount true` succeeds, whether `systemctl --user` answers. Which harness you run in (Claude Code, Codex, Cursor, …), and how it registers an MCP server and where it reads skills or instructions: its own documentation or command help says.
+Find out, without changing anything: the OS and architecture (`uname -sm`); on Linux, whether `/dev/kvm` exists and the user can open it, total memory, whether `docker` runs, whether `unshare --user --map-root-user --mount true` succeeds, whether `systemctl --user` answers. Which harness you run in (Claude Code, Codex, Cursor, …), and how it registers an MCP server and where it reads skills or instructions: its own documentation or command help says. On the person's own machine (this one, or theirs when you run elsewhere): whether they use Rex (`rex` on `PATH`, or `~/.config/rex/init.lua`; then `rex version`) or T3 Code (the app, or `~/.t3`).
 
 What is installed already, here or on the host the person names: `kekkai` on `PATH` or in `~/.local/bin`; a data folder (`$KEKKAI_DIR`, `~/.local/share/kekkai`, or one `kekkai.json` names) where `kekkai -dir DIR list` answers; its images (`DIR/images/*`); a policy file (`~/.config/kekkai/policy.toml`, or one an existing `kekkai mcp` command names); an MCP server running `kekkai mcp` in this harness's configuration; the skill.
 
@@ -21,7 +21,8 @@ Skip every step the survey found done, and every question only a skipped step ne
 3. **Memory for all sandboxes together.** Recommended half the host's memory, and 2048 MiB for the largest one.
 4. **The image.** Recommended `dev`: Debian with git, curl, Python, Node and Claude Code (below), 6144 MiB of disk.
 5. **What sandboxes may reach.** Recommended: Claude Code's `api.anthropic.com`, `claude.ai`, `claude.com`, `platform.claude.com`; then `github.com`, `*.github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`; with Rex, `pkgs.superlogical.com`, `blob.superlogical.com`, `dl.superlogical.com`. Anything else is refused.
-6. **Which agents use it.** Recommended: this agent, through `kekkai mcp` and the skill. Ssh into sandboxes, for Rex or T3 Code: recommended off; on only if the person uses one. Then which way: recommended `ssh-config`, a `Host kk-*` block on their machine, which opens no port; or the gateway, a service on the host's port 2222 that every device reaches with nothing set up, for someone on several machines.
+6. **Which agents use it.** Recommended: this agent, through `kekkai mcp` and the skill.
+7. **Their own tools in sandboxes.** Ssh into sandboxes: recommended on when the survey found Rex or T3 Code, else off. Then which way: recommended `ssh-config`, a `Host kk-*` block on their machine, which opens no port; or the gateway, a service on the host's port 2222 that every device reaches with nothing set up, for someone on several machines. When the survey found Rex, also: Kekkai in Rex's command palette (Attach, Shell, New, Stop, Sleep, Destroy, each sandbox a Rex host), recommended on; it needs `ssh-config`.
 
 Then show the plan as a short list of what will be installed and changed where, and go on when the person agrees.
 
@@ -84,11 +85,12 @@ kekkai -dir DIR destroy probe
    KEKKAI, DIR and POLICY absolute. Register a stdio MCP server named `kekkai` in the harness's configuration, the harness's own way (its CLI, or its config file), with the command `WRAPPER` (that file's absolute path), or with a remote host `ssh HOST WRAPPER`. A harness that takes only MCP over HTTP: `WRAPPER -listen ADDR` with `$KEKKAI_MCP_TOKEN` (the README), as a service of the host.
 3. **Skill.** The folder `skills/kekkai` (`SKILL.md`, `INSTALL.md`) where the harness reads skills, as a folder `kekkai`. A harness without skills: the folder anywhere stable, and one line in the instructions file it reads (`AGENTS.md`, or its own): "Before using the kekkai tools, read PATH/SKILL.md."
 4. **Ssh**, when on: the image needs `openssh-server` and `ssh-server` (step 5); an existing image without `/usr/local/bin/ssh-server` is built again, under its own name, and the sandboxes made from it are made again. Add `[images.dev.ssh]` to the policy (`program = "ssh-server"`, `port = 2222`, `user = "agent"`, `authorized_keys = "~/.ssh/authorized_keys"`, which must list the person's key). For `ssh-config`: write the output of `KEKKAI -dir DIR mcp -policy POLICY ssh-config HOST` (run where Kekkai is; HOST is how the person's machine reaches it with `ssh`) to `~/.ssh/kekkai.config` on their machine, and `Include ~/.ssh/kekkai.config` as the first line of `~/.ssh/config`. For the gateway: a `systemctl --user` service running `WRAPPER -ssh :2222`, with `loginctl enable-linger` so it runs with no one logged in.
+5. **Rex**, when the plan has it (on the person's machine, with `ssh-config` done): download `https://raw.githubusercontent.com/habituallyidle/kekkai/main/examples/rex/kekkai.lua` to `~/.config/rex/kekkai.lua`; back up `~/.config/rex/init.lua` (create it when missing) and add the line `require("kekkai").setup{ call = { "ssh", "HOST", "WRAPPER" }, rex_hosts = true }`, the words of the MCP command of step 2 (on the host itself: `call = { "WRAPPER" }`). `rex config check` must report no error, or restore the backup and say why; then `rex config reload`, and `rex actions | grep kekkai_` lists seven actions. Tell the person: in the palette, type Kekkai.
 
 Ssh is how the person's own tools reach a sandbox, each bringing its own server, which stays in the sandbox's home until it is destroyed:
 
 - **A terminal**: `ssh kk-NAME`; its agent session: `ssh -t kk-NAME session attach` (gateway: `ssh -t -p 2222 NAME@HOST session attach`). Rex in a new tab: `rex run -- ssh -t kk-NAME session attach`.
-- **Rex's command palette** (ssh-config only): `examples/rex/kekkai.lua` copied to `~/.config/rex/kekkai.lua`, and in `~/.config/rex/init.lua` the line `require("kekkai").setup{ call = { "ssh", "HOST", "WRAPPER" }, rex_hosts = true }`, the words of the MCP command of step 2. `rex config check`, then `rex config reload`. It adds Kekkai: Attach…, Shell… and New…, each a new tab, and Stop…, Sleep… and Destroy… (which asks first).
+- **Rex's command palette**: step 5 above, when the plan has it.
 - **Rex**: with the palette's `rex_hosts = true`, New… makes each sandbox a Rex host `kk-NAME`, Add to Rex… does it for one made otherwise, and Destroy… removes the host. By hand: `rex server install ssh://kk-NAME` once per sandbox, then `rex hosts add kk-NAME ssh://kk-NAME`. The install says it found no systemd to start a server at boot: a sandbox has none, and `rex -S kk-NAME …` starts one when it connects. Rex downloads itself: the image's `egress` needs `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
 - **T3 Code**: Settings → Environments → Add environment → SSH, host `kk-NAME`. It installs itself from GitHub's releases: the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`.
 
@@ -97,8 +99,9 @@ Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hell
 ```sh
 ssh kk-hello true
 ssh kk-hello stat -c %a /tmp                        # 1777
-rex server install --yes ssh://kk-hello; rex -S ssh://kk-hello ls     # when the person uses Rex: a table, not "rex was not found"
-rex do kekkai_shell name=hello                      # with the palette module: a tab at hello's prompt (agent@kekkai), no error above it
+rex server install --yes ssh://kk-hello; rex -S ssh://kk-hello ls     # Rex without step 5, by hand: a table, not "rex was not found"
+rex do kekkai_rex name=hello; rex -S kk-hello ls   # with step 5: hello becomes the Rex host kk-hello
+rex do kekkai_shell name=hello                      # with step 5: a tab at hello's prompt (agent@kekkai), no error above it
 ssh -f -N -o ExitOnForwardFailure=yes -L 2999:127.0.0.1:2222 kk-hello && ssh-keyscan -p 2999 127.0.0.1 | grep -q ed25519   # port forwards, which T3 Code needs
 pkill -f 'L 2999:127.0.0.1:2222'
 ```
