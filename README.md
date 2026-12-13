@@ -39,12 +39,12 @@ await k.exec('box', { argv: ['ls'] });
 `kekkai mcp` serves MCP tools over the sandboxes a policy allows (example: `examples/policy.toml`).
 
 ```sh
-claude mcp add kekkai -- kekkai -dir DIR mcp -policy FILE   # stdio
+kekkai -dir DIR mcp -policy FILE   # stdio: register this command as an MCP server in your harness
 kekkai -dir DIR mcp -policy FILE -listen ADDR   # HTTP at /mcp (-path P); $KEKKAI_MCP_TOKEN, 32+ chars
 echo '{"name":"box"}' | kekkai -dir DIR mcp -policy FILE call create   # one tool call
 ```
 
-Skill for the agent: `skills/kekkai` (Claude Code: `ln -s "$PWD/skills/kekkai" ~/.claude/skills/kekkai`).
+Skill for the agent: `skills/kekkai`, where your harness reads skills, or named in its `AGENTS.md`.
 
 ## SSH, Rex, T3 Code
 

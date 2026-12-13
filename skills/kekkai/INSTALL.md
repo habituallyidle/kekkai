@@ -6,15 +6,15 @@ Releases: `https://github.com/habituallyidle/kekkai/releases/latest/download/NAM
 
 ## 1. Survey
 
-Find out, without changing anything: the OS and architecture (`uname -sm`); on Linux, whether `/dev/kvm` exists and the user can open it, total memory, whether `docker` runs, whether `unshare --user --map-root-user --mount true` succeeds, whether `systemctl --user` answers. Which agent you are, and whether a `claude` command is here.
+Find out, without changing anything: the OS and architecture (`uname -sm`); on Linux, whether `/dev/kvm` exists and the user can open it, total memory, whether `docker` runs, whether `unshare --user --map-root-user --mount true` succeeds, whether `systemctl --user` answers. Which harness you run in (Claude Code, Codex, Cursor, …), and how it registers an MCP server and where it reads skills or instructions: its own documentation or command help says.
 
-What is installed already, here or on the host the person names: `kekkai` on `PATH` or in `~/.local/bin`; a data folder (`$KEKKAI_DIR`, `~/.local/share/kekkai`, or one `kekkai.json` names) where `kekkai -dir DIR list` answers; its images (`DIR/images/*`); a policy file (`~/.config/kekkai/policy.toml`, or one an existing `kekkai mcp` command names); an MCP server running `kekkai mcp` in this agent's configuration (`claude mcp list`); the skill.
+What is installed already, here or on the host the person names: `kekkai` on `PATH` or in `~/.local/bin`; a data folder (`$KEKKAI_DIR`, `~/.local/share/kekkai`, or one `kekkai.json` names) where `kekkai -dir DIR list` answers; its images (`DIR/images/*`); a policy file (`~/.config/kekkai/policy.toml`, or one an existing `kekkai mcp` command names); an MCP server running `kekkai mcp` in this harness's configuration; the skill.
 
 Done when you can say what this machine can host, and which steps below are done already. Kekkai runs VMs only on x86_64 Linux with KVM.
 
 ## 2. Plan
 
-Skip every step the survey found done, and every question only a skipped step needs: an existing data folder, image or policy is kept as it is, and its values are the plan's. Ask every remaining question at once, each with its recommended value first and a line on why. Use your question tool if you have one.
+Skip every step the survey found done, and every question only a skipped step needs: an existing data folder, image or policy is kept as it is, and its values are the plan's. Ask every remaining question at once, each with its recommended value first and a line on why. Use the harness's way of asking with choices if it has one.
 
 1. **Where sandboxes run.** Recommended: this machine, when the survey says it can host. Otherwise (a Mac, no KVM) a Linux host the person reaches by `ssh`: ask its name, and run everything below there through `ssh HOST`. With no such host there is nothing to install: say so and stop.
 2. **Data folder.** Recommended `~/.local/share/kekkai`: needs no root.
@@ -69,8 +69,8 @@ kekkai -dir DIR destroy probe
 ## 6. Agents
 
 1. **Policy.** Write `~/.config/kekkai/policy.toml` from `examples/policy.toml`, with the image, sizes and hosts of the plan, and no secrets. A secret is added later by name in the policy, its value an environment variable of the `kekkai mcp` process.
-2. **MCP.** For Claude Code: `claude mcp add kekkai -- KEKKAI -dir DIR mcp -policy POLICY`, every path absolute. With a remote host it is `claude mcp add kekkai -- ssh HOST KEKKAI -dir DIR mcp -policy POLICY`, KEKKAI the full path there: ssh's own `PATH` may leave out `~/.local/bin`. Other agents: the same command as a stdio MCP server, in their own configuration.
-3. **Skill.** `skills/kekkai/SKILL.md` and `skills/kekkai/INSTALL.md` into a folder `kekkai` of the agent's skills, for Claude Code `~/.claude/skills/kekkai/`.
+2. **MCP.** Register a stdio MCP server named `kekkai` in the harness's configuration, the harness's own way (its CLI, or its config file). Its command: `KEKKAI -dir DIR mcp -policy POLICY`, every path absolute. With a remote host: `ssh HOST KEKKAI -dir DIR mcp -policy POLICY`, KEKKAI the full path there, since ssh's own `PATH` may leave out `~/.local/bin`. A harness that takes only MCP over HTTP: `kekkai mcp -listen` with `$KEKKAI_MCP_TOKEN` (the README), as a service of the host.
+3. **Skill.** The folder `skills/kekkai` (`SKILL.md`, `INSTALL.md`) where the harness reads skills, as a folder `kekkai`. A harness without skills: the folder anywhere stable, and one line in the instructions file it reads (`AGENTS.md`, or its own): "Before using the kekkai tools, read PATH/SKILL.md."
 4. **Ssh**, when on: add `[images.dev.ssh]` to the policy (`program = "ssh-server"`, `port = 2222`, `authorized_keys = "~/.ssh/authorized_keys"`), and on the person's machine the `Host kk-*` block of the README, with HOST, DIR and the policy's path filled in, through an `Include` at the top of `~/.ssh/config`.
 
 Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hello", command: "uname -a")`, then `destroy(name: "hello")` all succeed. With ssh on, `ssh kk-hello true` succeeds too, before the destroy.
