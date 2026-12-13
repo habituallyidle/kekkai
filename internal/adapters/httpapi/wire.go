@@ -25,6 +25,9 @@ type spec struct {
 	Egress []string `json:"egress"`
 	// Services are host names the operator of the host gave an address to.
 	Services []string `json:"services"`
+	// Shares are folders the operator of the host offers, each "NAME:ro" or "NAME:rw", mounted
+	// at /shares/NAME.
+	Shares []string `json:"shares"`
 	// Volume names a disk mounted at /data that outlives the sandbox. One sandbox at a time
 	// has it. VolumeMiB is its size when first made, default 1024.
 	Volume    string `json:"volume"`
@@ -54,6 +57,9 @@ func ParseSpec(data []byte, more map[string]string) (core.Spec, error) {
 		return out, err
 	}
 	if out.Services, err = core.NormalizeServices(b.Services); err != nil {
+		return out, err
+	}
+	if out.Shares, err = core.NormalizeShares(b.Shares); err != nil {
 		return out, err
 	}
 	if out.VCPUs == 0 {
@@ -113,6 +119,7 @@ type View struct {
 	TTLSeconds int64    `json:"ttlSeconds,omitempty"`
 	Egress     []string `json:"egress,omitempty"`
 	Services   []string `json:"services,omitempty"`
+	Shares     []string `json:"shares,omitempty"`
 	Volume     string   `json:"volume,omitempty"`
 	Workload   []string `json:"workload,omitempty"` // its argv; the environment may hold secrets and is not shown
 	Phase      string   `json:"phase"`
@@ -129,6 +136,9 @@ func Present(v app.View) View {
 	}
 	if v.Spec.Services != "" {
 		out.Services = strings.Split(v.Spec.Services, ",")
+	}
+	if v.Spec.Shares != "" {
+		out.Shares = strings.Split(v.Spec.Shares, ",")
 	}
 	if v.Spec.Workload != "" {
 		var load core.Workload

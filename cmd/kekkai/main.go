@@ -34,6 +34,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,6 +45,7 @@ import (
 	"github.com/habituallyidle/kekkai/internal/adapters/guestrpc"
 	"github.com/habituallyidle/kekkai/internal/adapters/httpapi"
 	"github.com/habituallyidle/kekkai/internal/adapters/local"
+	"github.com/habituallyidle/kekkai/internal/adapters/share"
 	"github.com/habituallyidle/kekkai/internal/app"
 	"github.com/habituallyidle/kekkai/internal/core"
 	"github.com/habituallyidle/kekkai/internal/platform/filelock"
@@ -65,6 +67,7 @@ type config struct {
 	Jail            bool              `json:"jail"`
 	Limits          string            `json:"limits"` // user, system or off
 	Services        map[string]string `json:"services,omitempty"`
+	Shares          map[string]string `json:"shares,omitempty"` // name to an absolute directory
 }
 
 // host is what a driver provides: disks, machines, and a way to reach each guest.
@@ -127,7 +130,12 @@ func load(dir string) (env, error) {
 		names = append(names, name)
 	}
 	offered, _ := core.NormalizeServices(names)
-	limits := core.Limits{MemMiB: cfg.MemoryMiB, Slots: cfg.Slots, MaxVCPUs: cfg.MaxSandboxVCPUs, MaxMemMiB: cfg.MaxSandboxMiB, Suspend: cfg.Driver == "firecracker", Services: offered}
+	shares := make([]string, 0, len(cfg.Shares))
+	for name := range cfg.Shares {
+		shares = append(shares, name)
+	}
+	sort.Strings(shares)
+	limits := core.Limits{MemMiB: cfg.MemoryMiB, Slots: cfg.Slots, MaxVCPUs: cfg.MaxSandboxVCPUs, MaxMemMiB: cfg.MaxSandboxMiB, Suspend: cfg.Driver == "firecracker", Services: offered, Shares: strings.Join(shares, ",")}
 	return env{dir: dir, cfg: cfg, host: h, limits: limits}, nil
 }
 
@@ -262,8 +270,8 @@ func (o one) Forward(ctx context.Context, port int) (io.ReadWriteCloser, error) 
 }
 
 // runSupervisor is the process beside one VM. It serves what is addressed to the running
-// sandbox on DIR/sandboxes/ID/ctl.sock, runs the sandbox's way out if it has one, and when the
-// VM ends or its time is up, has the host catch up (one tick) and exits.
+// sandbox on DIR/sandboxes/ID/ctl.sock, runs the sandbox's way out and serves its shares if it
+// has them, and when the VM ends or its time is up, has the host catch up (one tick) and exits.
 func runSupervisor(e env, id core.ID) error {
 	dir := e.sandbox(id)
 	vm, alive := procid.Read(filepath.Join(dir, "vm.json"))
@@ -289,6 +297,25 @@ func runSupervisor(e env, id core.ID) error {
 		}
 		if serve != nil {
 			go serve()
+		}
+	}
+	// The shares it is granted that the host still offers. One the host no longer offers is
+	// not served: the guest's mount of it fails.
+	if out, ok := e.host.(interface {
+		ListenShares(core.ID, core.Spec) (net.Listener, error)
+	}); ok {
+		l, err := out.ListenShares(id, record.Spec)
+		if err != nil {
+			return err
+		}
+		if l != nil {
+			folders := map[string]share.Folder{}
+			for name, writable := range core.SharesGranted(record.Spec.Shares) {
+				if path, offered := e.cfg.Shares[name]; offered {
+					folders[name] = share.Folder{Path: path, Writable: writable}
+				}
+			}
+			go share.Serve(l, folders)
 		}
 	}
 	socket := filepath.Join(dir, "ctl.sock")
@@ -323,7 +350,7 @@ func runSupervisor(e env, id core.ID) error {
 
 func initHost(dir string, args []string) (any, error) {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
-	cfg := config{Services: map[string]string{}}
+	cfg := config{Services: map[string]string{}, Shares: map[string]string{}}
 	flags.StringVar(&cfg.Driver, "driver", "firecracker", "firecracker, or local (processes stand in for VMs: no isolation, for development)")
 	flags.StringVar(&cfg.Kernel, "kernel", "", "guest kernel image (firecracker)")
 	flags.StringVar(&cfg.Firecracker, "firecracker", "firecracker", "firecracker executable")
@@ -349,8 +376,26 @@ func initHost(dir string, args []string) (any, error) {
 		cfg.Services[name] = address
 		return nil
 	})
+	flags.Func("share", "offer a folder of the host to the sandboxes that are granted it, at /shares/NAME in each: NAME=PATH, PATH an existing directory (firecracker); repeatable", func(value string) error {
+		name, path, ok := strings.Cut(value, "=")
+		if !ok || !core.ValidShareName(name) {
+			return errors.New("want NAME=PATH, the name made of a-z, 0-9, '.', '_' and '-', starting with a letter or digit")
+		}
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("%q is not an absolute path", path)
+		}
+		path = filepath.Clean(path)
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", path)
+		}
+		cfg.Shares[name] = path
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		return nil, fmt.Errorf("%w: %w", core.ErrInvalid, err)
+	}
+	if len(cfg.Shares) > 0 && cfg.Driver != "firecracker" {
+		return nil, fmt.Errorf("%w: -share needs the firecracker driver", core.ErrInvalid)
 	}
 	switch cfg.Limits {
 	case "":

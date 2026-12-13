@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -35,7 +36,7 @@ func TestWhatIsSavedIsLoaded(t *testing.T) {
 	if got, err := j.Load(); err != nil || !reflect.DeepEqual(got, state) {
 		t.Fatalf("%v %v", got, err)
 	}
-	if data, _ := os.ReadFile(j.path); !strings.HasPrefix(string(data), "{\n  \"format\": 1,") {
+	if data, _ := os.ReadFile(j.path); !strings.HasPrefix(string(data), fmt.Sprintf("{\n  \"format\": %d,", Format)) {
 		t.Fatalf("the file does not say its format first: %.40s", data)
 	}
 }
@@ -116,6 +117,7 @@ func TestTheFormatChangesWithWhatIsStored(t *testing.T) {
 	sum := sha256.Sum256([]byte(strings.Join(fields, "\n")))
 	stored := map[int]string{ // the shape of each format
 		1: "764bdb55d5f2118262ede6b6e6025c9bdfc2f6262d2575f5894818e20ad46c85",
+		2: "7ebb4df4474d6b68c7da25ad2426e031fc9e9cb61278bc8b8b286332244f1566", // spec.shares
 	}
 	if got := hex.EncodeToString(sum[:]); stored[Format] != got {
 		t.Fatalf("what the journal stores is not format %d's. If it changed, raise Format to %d and give it %q.\nIt is:\n%s",

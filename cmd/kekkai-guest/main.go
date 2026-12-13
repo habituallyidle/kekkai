@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/habituallyidle/kekkai/internal/core"
 	"github.com/habituallyidle/kekkai/internal/guest"
 )
 
@@ -35,6 +36,15 @@ func main() {
 					fmt.Fprintln(os.Stderr, "kekkai-guest init:", err)
 					guest.PowerOff()
 				}
+			}
+			// Nor is one without its shares, or one whose shares cannot be read.
+			granted, err := shares(cmdline)
+			if err == nil && len(granted) > 0 {
+				err = guest.MountShares(granted)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "kekkai-guest init:", err)
+				guest.PowerOff()
 			}
 			return args
 		})
@@ -101,4 +111,21 @@ func main() {
 		fmt.Fprintln(os.Stderr, "kekkai-guest:", err)
 		os.Exit(1)
 	}
+}
+
+// shares reads the shares the host granted from the kernel command line, kekkai.shares=GRANTS
+// with GRANTS as a spec holds them, and returns each name and whether it is writable.
+func shares(cmdline string) (map[string]bool, error) {
+	for _, field := range strings.Fields(cmdline) {
+		value, ok := strings.CutPrefix(field, "kekkai.shares=")
+		if !ok {
+			continue
+		}
+		normal, err := core.NormalizeShares(strings.Split(value, ","))
+		if err != nil || normal == "" || normal != value {
+			return nil, fmt.Errorf("kekkai.shares=%s is not a list of shares", value)
+		}
+		return core.SharesGranted(normal), nil
+	}
+	return nil, nil
 }

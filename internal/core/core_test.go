@@ -232,3 +232,29 @@ func TestVolume(t *testing.T) {
 		t.Fatalf("after the first stopped: %v", err)
 	}
 }
+
+// A spec grants only the shares the host offers, each once, normalized.
+func TestShares(t *testing.T) {
+	lim := lim
+	lim.Shares = "slop,tools"
+	spec := Spec{Image: "base", VCPUs: 1, MemMiB: 256, Shares: "slop:rw,tools:ro"}
+	if _, err := Create(State{}, lim, "a", spec, 0); err != nil {
+		t.Fatalf("offered shares: %v", err)
+	}
+	for _, shares := range []string{"vault:ro", "slop:rw,vault:ro", "slop", "slop:rx", "slop:rw,slop:ro", "tools:ro,slop:rw", "slop:rw,", ",slop:rw", " slop:rw", "Slop:rw"} {
+		bad := spec
+		bad.Shares = shares
+		if _, err := Create(State{}, lim, "a", bad, 0); !errors.Is(err, ErrInvalid) {
+			t.Errorf("shares %q: %v, want invalid", shares, err)
+		}
+	}
+	if _, err := Create(State{}, Limits{MemMiB: 512, Slots: 2, MaxVCPUs: 2, MaxMemMiB: 512}, "a", spec, 0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("shares on a host that offers none: %v", err)
+	}
+	// A sandbox with shares cannot sleep: its saved memory would hold connections to the host.
+	lim.Suspend = true
+	s := must(t)(Start(must(t)(Create(State{}, lim, "a", spec, 0)), lim, "a"))
+	if s = must(t)(Sleep(s, lim, "a")); s["a"].Desired != Stopped {
+		t.Fatalf("sleep of a sandbox with shares: %v", s["a"].Desired)
+	}
+}

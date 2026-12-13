@@ -2,7 +2,7 @@
 """Checks that the model checkers have teeth: each deliberate bug below must make it fail.
 
 A surviving mutant means either the property that would catch it is missing from its
-package's tests (the model checkers of core and policy, the ssh gateway's), or the mutated code is redundant and should be deleted.
+package's tests (the model checkers of core, the share table and policy, the ssh gateway's), or the mutated code is redundant and should be deleted.
 Run from the repository root: python3 tools/mutants.py
 """
 import pathlib
@@ -48,7 +48,7 @@ CORE_MUTANTS = [
     ("stopping keeps the saved memory",
      "\t\t\tcase stale:\n\t\t\t\tremoves = append(removes, Action{DropSnapshot, id, 0})\n\t\t\tcase !o.Disk:\n\t\t\t\tmakes", "\t\t\tcase !o.Disk:\n\t\t\t\tmakes"),
     ("a disposable sandbox can sleep",
-     "if !lim.Suspend || r.Spec.Lifetime == Disposable {", "if !lim.Suspend {"),
+     "if !lim.Suspend || r.Spec.Lifetime == Disposable || r.Spec.Shares", "if !lim.Suspend || r.Spec.Shares"),
     ("used-up memory is kept beside a running VM",
      "\t\t\tcase stale:\n\t\t\t\tremoves = append(removes, Action{DropSnapshot, id, 0})\n\t\t\tcase current:\n", "\t\t\tcase current:\n"),
     ("a start is not recorded before it is attempted",
@@ -68,6 +68,12 @@ CORE_MUTANTS = [
      "if len(s.Env) > MaxEnvBytes {", "if len(s.Env) >= MaxEnvBytes {"),
     ("expiry is ignored",
      "now-r.CreatedAt >= r.Spec.TTLSeconds {", "false {"),
+    ("a spec may name a share the host does not offer",
+     "\t\tif !listed(lim.Shares, name) {", "\t\tif false {"),
+    ("a spec's shares need not be normalized",
+     "err != nil || normal != s.Shares {", "err != nil || normal == \"\\x00\" {"),
+    ("a sandbox with shares can sleep",
+     "r.Spec.Lifetime == Disposable || r.Spec.Shares != \"\" {", "r.Spec.Lifetime == Disposable {"),
 ]
 
 # What kekkai mcp grants: caught by internal/policy/model_test.go and policy_test.go.
@@ -172,7 +178,75 @@ JOURNAL_MUTANTS = [
      "\t\terr = json.Unmarshal(data, &written.Sandboxes)\n", "\t\terr = nil\n"),
 ]
 
-TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS), (POLICY, "./internal/policy/", POLICY_MUTANTS),
+# The share table: caught by internal/core/share_model_test.go and core_test.go.
+SHARE = pathlib.Path("internal/core/share.go")
+SHARE_MUTANTS = [
+    ("a grant of any mode is accepted",
+     "(mode != \"ro\" && mode != \"rw\")", "false"),
+    ("a share may be granted twice",
+     "\t\tif seen[name] {\n\t\t\treturn", "\t\tif false {\n\t\t\treturn"),
+    ("a read-only grant reads back writable",
+     "granted[name] = mode == \"rw\"", "granted[name] = mode != \"\""),
+    ("a name may be ..",
+     "name == \"\" || name == \".\" || name == \"..\" ||", "name == \"\" || name == \".\" ||"),
+    ("a name may hold a slash",
+     "strings.ContainsAny(name, \"/\\x00\")", "strings.ContainsAny(name, \"\\x00\")"),
+    ("a name may be empty",
+     "if name == \"\" || name == \".\" ||", "if name == \".\" ||"),
+    ("a path may be any length",
+     "if len(path) > MaxSharePath {", "if false {"),
+    ("a child of a stale node is made",
+     "\tdir, err := t.Path(parent)\n\tif err != nil {\n\t\treturn \"\", err\n\t}", "\tdir, _ := t.Path(parent)"),
+    ("a path looked up again gets a new node",
+     "\tif node, ok := t.byPath[path]; ok {\n\t\tn := t.nodes[node]", "\tif node, ok := t.byPath[path]; ok && false {\n\t\tn := t.nodes[node]"),
+    ("a lookup again is not counted",
+     "\t\tif node != ShareRoot {\n\t\t\tn.lookups++\n\t\t}", ""),
+    ("the table keeps any number of nodes",
+     "if len(t.nodes) >= t.maxNodes {", "if false {"),
+    ("a new node takes an old number",
+     "\tt.nextNode++\n", ""),
+    ("the root can be forgotten",
+     "if !ok || node == ShareRoot {", "if !ok {"),
+    ("giving back some lookups forgets the node",
+     "\tif lookups < n.lookups {\n\t\tn.lookups -= lookups\n\t\tt.nodes[node] = n\n\t\treturn\n\t}\n", ""),
+    ("a forgotten node keeps its path",
+     "\tif n.path != \"\" {\n\t\tdelete(t.byPath, n.path)\n\t}", ""),
+    ("the root can be orphaned",
+     "if within(p, path) && node != ShareRoot {", "if within(p, path) {"),
+    ("an orphan keeps its path",
+     "\t\t\tt.nodes[node] = shareNode{lookups: t.nodes[node].lookups}\n", ""),
+    ("what is below a removed folder is kept",
+     "return path == dir || strings.HasPrefix(path, dir+\"/\")", "return path == dir"),
+    ("a path below another is any path that starts with it",
+     "strings.HasPrefix(path, dir+\"/\")", "strings.HasPrefix(path, dir)"),
+    ("a removal is ignored",
+     "func (t *ShareTable[F]) Removed(path string) { t.orphan(path) }", "func (t *ShareTable[F]) Removed(path string) {}"),
+    ("what a rename replaces is kept",
+     "\tt.orphan(to)\n\tmoved :=", "\tmoved :="),
+    ("a rename onto the root is made",
+     "from == \".\" || to == \".\" ||", "from == \".\" ||"),
+    ("a rename into itself is made",
+     "to == \".\" || within(to, from) {", "to == \".\" {"),
+    ("a rename may make a path of any length",
+     "\t\tif len(p) > MaxSharePath {\n\t\t\tp = \"\"\n\t\t} else {\n\t\t\tt.byPath[p] = node\n\t\t}", "\t\tt.byPath[p] = node"),
+    ("a renamed node keeps its old path",
+     "\t\tt.nodes[node] = shareNode{path: p, lookups: t.nodes[node].lookups}\n\t}\n}", "\t}\n}"),
+    ("a read-only share is writable",
+     "\tif t.readOnly {\n\t\treturn ErrReadOnly\n\t}\n\treturn nil", "\treturn nil"),
+    ("a read-only share holds a handle for writing",
+     "if write && t.readOnly {", "if false {"),
+    ("the table holds any number of handles",
+     "if len(t.handles) >= t.maxHandles {", "if false {"),
+    ("a handle opened for reading writes",
+     "if !ok || (write && !h.write) {", "if !ok {"),
+    ("a released handle is kept",
+     "\tdelete(t.handles, handle)\n\treturn h.file, nil", "\treturn h.file, nil"),
+    ("the files of a gone guest are kept",
+     "\tt.handles = map[uint64]shareHandle[F]{}\n\treturn files", "\treturn files"),
+]
+
+
+TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS), (SHARE, "./internal/core/", SHARE_MUTANTS), (POLICY, "./internal/policy/", POLICY_MUTANTS),
            (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS), (JOURNAL, "./internal/adapters/fsjournal/", JOURNAL_MUTANTS)]
 
 

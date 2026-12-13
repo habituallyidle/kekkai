@@ -39,6 +39,9 @@ type Spec struct {
 	// Services is the normalized list of host services the sandbox may reach, comma-separated,
 	// each a host name the operator of the host gave an address to.
 	Services string `json:"services,omitempty"`
+	// Shares is the normalized list of the host's shared folders the sandbox mounts, each
+	// NAME:ro or NAME:rw, comma-separated. See NormalizeShares.
+	Shares string `json:"shares,omitempty"`
 	// Volume names a disk that is not the sandbox's own: it is mounted at /data, outlives the
 	// sandbox, and is what a later sandbox of the same volume finds there. One sandbox at a
 	// time has it. VolumeMiB is its size when it is first made.
@@ -98,6 +101,8 @@ type Limits struct {
 	Suspend bool
 	// Services is the normalized list of services the host's operator offers to sandboxes.
 	Services string
+	// Shares is the sorted, comma-separated list of the folders the operator offers to share.
+	Shares string
 }
 
 var (
@@ -120,8 +125,9 @@ const (
 	maxVolumeMiB = 1 << 20
 )
 
-func validName(s string, max int) bool {
-	if len(s) == 0 || len(s) > max {
+// validName: 1 to 63 lowercase letters and digits, with '-', '.' or '_' after the first.
+func validName(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -137,11 +143,11 @@ func validName(s string, max int) bool {
 }
 
 // ValidID reports whether id is safe as a file name and a URL segment.
-func ValidID(id ID) bool { return validName(string(id), 63) }
+func ValidID(id ID) bool { return validName(string(id)) }
 
 func (s Spec) validate(lim Limits) error {
 	switch {
-	case !validName(s.Image, 63):
+	case !validName(s.Image):
 		return fmt.Errorf("%w: image name", ErrInvalid)
 	case s.VCPUs < 1 || s.VCPUs > lim.MaxVCPUs:
 		return fmt.Errorf("%w: vcpus must be 1..%d", ErrInvalid, lim.MaxVCPUs)
@@ -153,7 +159,7 @@ func (s Spec) validate(lim Limits) error {
 		return fmt.Errorf("%w: ttlSeconds is for disposable sandboxes", ErrInvalid)
 	case s.Volume == "" && s.VolumeMiB != 0:
 		return fmt.Errorf("%w: volumeMiB without a volume", ErrInvalid)
-	case s.Volume != "" && (!validName(s.Volume, 63) || s.VolumeMiB < minVolumeMiB || s.VolumeMiB > maxVolumeMiB):
+	case s.Volume != "" && (!validName(s.Volume) || s.VolumeMiB < minVolumeMiB || s.VolumeMiB > maxVolumeMiB):
 		return fmt.Errorf("%w: a volume needs a name and volumeMiB of %d..%d", ErrInvalid, minVolumeMiB, maxVolumeMiB)
 	}
 	if normal, err := NormalizeServices(strings.Split(s.Services, ",")); err != nil || normal != s.Services {
@@ -162,6 +168,14 @@ func (s Spec) validate(lim Limits) error {
 	for _, name := range strings.Split(s.Services, ",") {
 		if name != "" && !listed(lim.Services, name) {
 			return fmt.Errorf("%w: this host offers no service %q", ErrInvalid, name)
+		}
+	}
+	if normal, err := NormalizeShares(strings.Split(s.Shares, ",")); err != nil || normal != s.Shares {
+		return fmt.Errorf("%w: shares is not a normalized list of NAME:ro or NAME:rw", ErrInvalid)
+	}
+	for name := range SharesGranted(s.Shares) {
+		if !listed(lim.Shares, name) {
+			return fmt.Errorf("%w: this host offers no share %q", ErrInvalid, name)
 		}
 	}
 	if len(s.Workload) > MaxWorkloadBytes {
@@ -296,14 +310,15 @@ func VolumeUser(s State, w World, volume string) (ID, bool) {
 }
 
 // Sleep suspends a running persistent sandbox: its memory is saved and its VM ended, and the
-// next Start resumes it where it was. Where the host cannot save memory, and for a disposable
-// sandbox, Sleep is Stop.
+// next Start resumes it where it was. Where the host cannot save memory, for a disposable
+// sandbox, and for one with shares (saved memory would hold their connections to the host,
+// which do not survive it), Sleep is Stop.
 func Sleep(s State, lim Limits, id ID) (State, error) {
 	r, ok := s[id]
 	if !ok {
 		return s, ErrNotFound
 	}
-	if !lim.Suspend || r.Spec.Lifetime == Disposable {
+	if !lim.Suspend || r.Spec.Lifetime == Disposable || r.Spec.Shares != "" {
 		return Stop(s, id)
 	}
 	if r.Desired != Running {

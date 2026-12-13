@@ -16,7 +16,7 @@ import (
 // instead of writing it back without what it does not know. Kekkai is upgraded under running
 // sandboxes: the binary is replaced, its processes stay. The test of this package notices a change
 // of fields; a new meaning, such as a new value of Desired or Lifetime, raises Format by hand.
-const Format = 1
+const Format = 2
 
 // file is the journal as written. Before formats, the file was the state alone: format 0.
 type file struct {

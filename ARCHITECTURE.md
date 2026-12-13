@@ -25,6 +25,7 @@ flowchart TB
         subgraph sup["kekkai supervise: one per running sandbox, lives as long as its VM"]
             Ctl["httpapi handler on ctl.sock<br/>/exec · /files · /ports/{port}"]
             Proxy["platform/egress<br/>HTTP/CONNECT proxy, allow-list, public addresses only"]
+            Shares["adapters/share<br/>FUSE server over a folder (os.Root), mode and limits"]
         end
 
         subgraph data["Data directory (DIR)"]
@@ -33,6 +34,8 @@ flowchart TB
             Disks[("sandboxes/ID/<br/>disk.ext4, saved memory, console log")]
             Vols[("volumes/*.ext4")]
         end
+
+        Folders[("shared folders<br/>anywhere on the host")]
     end
 
     subgraph vm["Firecracker microVM (jailed, platform/jail)"]
@@ -66,7 +69,9 @@ flowchart TB
     Ctl -->|"guestrpc over vsock :9000"| Guest
     Guest --> Work
     Work -->|"only way out: vsock :1080"| Proxy
+    Guest -->|"shares: FUSE frames, vsock :1081"| Shares
     Proxy --> Net
+    Shares --> Folders
     sup -.->|"VM ended or time is up: kekkai tick"| cli
 ```
 
@@ -82,3 +87,12 @@ flowchart TB
   process over a Unix socket, for development without KVM.
 - **Egress**: the sandbox has no network of its own. The guest dials the supervisor's proxy
   over vsock, and the proxy resolves names and checks policy itself.
+- **Shares**: a host folder the operator offers (`init -share NAME=PATH`) and a spec grants,
+  read-only or read-write. The guest's init mounts each at `/shares/NAME` with FUSE and copies
+  the kernel's frames, unread, over vsock :1081 to the supervisor, where `adapters/share`
+  answers them from the folder through an `os.Root`. The guest is not trusted: the mode, the
+  limits and confinement to the folder are decided on the host, and the guest's read-only
+  mount is only a courtesy. A read-only share changes nothing on the host but access times, which
+  reads update as they do for any reader of the folder. A dropped connection aborts the mount, and the guest mounts it
+  again on a new one. A sandbox with shares does not sleep (its memory would hold the
+  connections).

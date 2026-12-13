@@ -24,3 +24,5 @@ func Init(func() []string) error { return errors.New("init mode needs Linux") }
 func PowerOff() { os.Exit(0) }
 
 func MountVolume() error { return errors.New("volumes need Linux") }
+
+func MountShares(map[string]bool) error { return errors.New("shares need Linux") }

@@ -1,4 +1,4 @@
-.PHONY: check test mutants lint build linux sdk-test
+.PHONY: check test mutants fuse-test lint build linux sdk-test
 
 GOLANGCI_LINT = v2.16.0
 
@@ -16,6 +16,10 @@ test: ## Unit tests, the model checker, the architecture rules and the end-to-en
 
 mutants: ## Check the model checker catches deliberate bugs in the core
 	python3 tools/mutants.py
+
+fuse-test: ## Shares on this machine's FUSE, through the guest's and the host's real code (Linux, as root)
+	go test -c -o bin/guest.test ./internal/guest/
+	sudo bin/guest.test -test.run '^TestSharesOnARealKernel$$' -test.v
 
 lint: ## golangci-lint (.golangci.yml), the version above, on the Linux build: what ships
 	GOBIN=$(CURDIR)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT)

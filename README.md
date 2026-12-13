@@ -50,6 +50,8 @@ kekkai destroy box
 
 All commands: top of `cmd/kekkai/main.go`.
 
+Host folders: `init -share NAME=/PATH` offers one; a spec's `"shares":["NAME:ro"]` (or `:rw`) mounts it at `/shares/NAME` (firecracker; the host enforces the mode).
+
 Node (`npm install github:habituallyidle/kekkai`; types in `sdk/index.d.ts`):
 
 ```js

@@ -23,14 +23,16 @@ import (
 const unit = 128
 
 var (
-	mLimits = Limits{MemMiB: 2 * unit, Slots: 2, MaxVCPUs: 2, MaxMemMiB: 2 * unit, Suspend: true}
+	mLimits = Limits{MemMiB: 2 * unit, Slots: 2, MaxVCPUs: 2, MaxMemMiB: 2 * unit, Suspend: true, Shares: "s"}
 	mIDs    = []ID{"a", "b"}
 	mSpecs  = []Spec{
 		// Two sandboxes of the first or the last spec fit the budget together and share a
 		// volume: the volume is then all that keeps them apart.
 		// It is read-only too: no decision may depend on that.
 		{Image: "base", ReadOnly: true, VCPUs: 1, MemMiB: unit, Lifetime: Persistent, Volume: "v", VolumeMiB: 16},
-		{Image: "base", VCPUs: 1, MemMiB: 2 * unit, Lifetime: Persistent},
+		// Persistent, but with a share: it must never sleep, its memory would hold the
+		// share's connection.
+		{Image: "base", VCPUs: 1, MemMiB: 2 * unit, Lifetime: Persistent, Shares: "s:rw"},
 		{Image: "base", VCPUs: 1, MemMiB: unit, Lifetime: Disposable, TTLSeconds: 1, Volume: "v", VolumeMiB: 16},
 	}
 )
@@ -203,8 +205,8 @@ func checkInvariants(t *testing.T, n node) {
 		if c := n.startsThisRun(id); c > 1 {
 			fail("I7 %s was authorised to start %d times for one Start", id, c)
 		}
-		if r.Desired == Asleep && r.Spec.Lifetime == Disposable {
-			fail("I12 %s is asleep and is not a persistent sandbox", id)
+		if r.Desired == Asleep && (r.Spec.Lifetime == Disposable || r.Spec.Shares != "") {
+			fail("I12 %s is asleep and is not a persistent sandbox without shares", id)
 		}
 		if r.Spec.Lifetime == Disposable {
 			if r.Run > 1 {

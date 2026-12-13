@@ -12,6 +12,7 @@
 //
 // A VM has no network device. A sandbox with an egress list reaches the outside only through
 // the proxy its supervisor runs for it (ServeEgress, internal/platform/egress), over vsock.
+// A sandbox with shares reaches their folders only through its supervisor too (ListenShares).
 package firecracker
 
 import (
@@ -62,6 +63,7 @@ type Host struct{ cfg Config }
 const (
 	guestPort  = 9000
 	egressPort = 1080 // the guest agent dials this vsock port; see internal/guest
+	sharePort  = 1081 // and the guest's init this one, once per mounted share
 	bootArgs   = "console=ttyS0 reboot=k panic=1 pci=off quiet loglevel=1 random.trust_cpu=on root=/dev/vda init=/sbin/kekkai-guest"
 	// What a VM's scope may hold beyond the guest's memory: the monitor itself.
 	overheadMiB = 128
@@ -190,6 +192,24 @@ func (h *Host) ListenEgress(id core.ID, spec core.Spec) (serve func(), err error
 		},
 	}
 	return func() { proxy.Serve(l) }, nil
+}
+
+// ListenShares opens the socket Firecracker connects to when the guest dials the host's share
+// port, for the sandbox's supervisor to serve its shares on. A sandbox without shares has no
+// such socket, and the listener is nil.
+func (h *Host) ListenShares(id core.ID, spec core.Spec) (net.Listener, error) {
+	if spec.Shares == "" {
+		return nil, nil
+	}
+	path := filepath.Join(h.dir(id), fmt.Sprintf("vs.sock_%d", sharePort))
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("shares: %w", err)
+	}
+	// A supervisor of an earlier boot may end after its successor has taken the path over.
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	return l, nil
 }
 
 func (h *Host) dir(id core.ID) string  { return filepath.Join(h.cfg.Root, string(id)) }
@@ -380,7 +400,7 @@ func (h *Host) attach(ctx context.Context, id core.ID, spec core.Spec) error {
 func (h *Host) launch(ctx context.Context, id core.ID, run int, spec core.Spec, freshLog bool, setup func(ctx context.Context) error) error {
 	dir := h.dir(id)
 	api, vs := filepath.Join(dir, "api.sock"), filepath.Join(dir, "vs.sock")
-	for _, stale := range []string{api, vs, vs + fmt.Sprintf("_%d", guestPort), vs + fmt.Sprintf("_%d", egressPort)} {
+	for _, stale := range []string{api, vs, vs + fmt.Sprintf("_%d", guestPort), vs + fmt.Sprintf("_%d", egressPort), vs + fmt.Sprintf("_%d", sharePort)} {
 		_ = os.Remove(stale)
 	}
 	flags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
@@ -444,6 +464,9 @@ func (h *Host) Boot(ctx context.Context, id core.ID, run int, spec core.Spec, sl
 	}
 	if spec.Egress != "" || spec.Services != "" {
 		args += " kekkai.egress=1"
+	}
+	if spec.Shares != "" { // normalized: names and modes only, nothing a command line would split
+		args += " kekkai.shares=" + spec.Shares
 	}
 	type step struct {
 		path string

@@ -12,3 +12,6 @@ const (
 	EgressPort  = 1080
 	ProxyListen = "127.0.0.1:3128"
 )
+
+// SharePort is the vsock port on the host where the sandbox's supervisor serves its shares.
+const SharePort = 1081

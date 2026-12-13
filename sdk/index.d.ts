@@ -23,6 +23,12 @@ export type Spec = {
    */
   services?: string[];
   /**
+   * Folders of the host its operator offers (`kekkai init -share NAME=/PATH`), each
+   * `"NAME:ro"` or `"NAME:rw"`, mounted at /shares/NAME. A sandbox with shares cannot sleep:
+   * `sleep` stops it.
+   */
+  shares?: string[];
+  /**
    * A disk mounted at /data that outlives the sandbox: a later sandbox with the same volume
    * finds what this one left. One sandbox at a time has a volume (`volume_in_use`).
    */
@@ -50,6 +56,7 @@ export type Sandbox = Required<Pick<Spec, 'image' | 'vcpus' | 'memMiB' | 'lifeti
   ttlSeconds?: number;
   egress?: string[];
   services?: string[];
+  shares?: string[];
   volume?: string;
   /** The VM's process on the host, while the sandbox runs. */
   pid?: number;

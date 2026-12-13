@@ -520,6 +520,17 @@ func TestServicesAreTheOperatorsToOffer(t *testing.T) {
 	}
 }
 
+// Shares are the operator's to offer, and only a host with VMs can offer them.
+func TestSharesAreTheOperatorsToOffer(t *testing.T) {
+	h := newHost(t)
+	if code := h.code("create", "x", `{"image":"base","shares":["slop:rw"]}`); code != "invalid" {
+		t.Fatalf("a share the host does not offer: %q", code)
+	}
+	if code := h.code("init", "-driver", "local", "-guest", guestBin, "-share", "slop="+t.TempDir()); code != "invalid" {
+		t.Fatalf("a share on the local driver: %q", code)
+	}
+}
+
 // A volume outlives the sandbox that wrote it, and one sandbox at a time has it.
 func TestVolume(t *testing.T) {
 	h := newHost(t)
