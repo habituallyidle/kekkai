@@ -10,7 +10,11 @@
 --   Kekkai: Attach…   a tab at a sandbox's agent session (ssh -t kk-NAME session attach)
 --   Kekkai: Shell…    a tab with a shell in a sandbox (ssh kk-NAME)
 --   Kekkai: New…      make a sandbox, start its agent on a prompt, and sit down at it
--- Each also runs from the CLI with the sandbox named: rex do kekkai_attach name=NAME
+--   Kekkai: Stop…     shut sandboxes down, disks kept (Attach or Shell starts one again)
+--   Kekkai: Sleep…    save their memory and free it (Attach or Shell wakes one where it was)
+--   Kekkai: Destroy…  remove sandboxes and their disks, after asking
+-- Each also runs from the CLI with the sandbox named, and then asks nothing:
+-- rex do kekkai_attach name=NAME, rex do kekkai_destroy name="a b"
 --
 -- Tabs reach a sandbox as `kk-NAME`, which needs `kekkai mcp ssh-config` once (Kekkai's README).
 local M = {}
@@ -24,20 +28,20 @@ local options = {
 -- tool(name, input): one of kekkai mcp's tools, its answer decoded. An error says what went wrong.
 local function tool(name, input)
   if options.call == nil then
-    error('kekkai.lua is not set up: require("kekkai").setup{ call = { ... } } in init.lua')
+    error('kekkai.lua is not set up: require("kekkai").setup{ call = { ... } } in init.lua', 0)
   end
   local argv = {}
   for _, word in ipairs(options.call) do argv[#argv + 1] = word end
   argv[#argv + 1] = "call"
   argv[#argv + 1] = name
   local result, err = rex.exec(argv, { stdin = rex.json.encode(input or {}), timeout = options.timeout })
-  if result == nil then error("kekkai " .. name .. ": " .. tostring(err)) end
+  if result == nil then error("kekkai " .. name .. ": " .. tostring(err), 0) end
   local answer = rex.json.decode(result.stdout)
   if not result.ok then
     -- kekkai mcp says what it refused as {"error": ...}; anything else (ssh) on standard error.
     local said = (type(answer) == "table" and answer.error) or result.stderr
     if said == nil or said == "" then said = result.timed_out and "timed out" or ("exit " .. result.code) end
-    error("kekkai " .. name .. ": " .. said)
+    error("kekkai " .. name .. ": " .. said, 0)
   end
   return answer
 end
@@ -59,12 +63,12 @@ local function tab(ctx, name, words)
   }
   if ctx.session_id then window.session_id = ctx.session_id end
   local made, err = rex.session.new_window(window)
-  if made == nil then error("kekkai: could not open a tab: " .. tostring(err)) end
+  if made == nil then error("kekkai: could not open a tab: " .. tostring(err), 0) end
 end
 
--- chosen(args, title): the sandbox named in args, else one picked from those there are.
-local function chosen(args, title)
-  if args and args.name and args.name ~= "" then return args.name end
+-- picker(title, multiple): the person's choice among the sandboxes there are: a name, or with
+-- multiple a list of names; nil when they cancel.
+local function picker(title, multiple)
   local items = {}
   for _, sandbox in ipairs(tool("sandboxes")) do
     items[#items + 1] = {
@@ -74,17 +78,72 @@ local function chosen(args, title)
       detail = sandbox.phase,
     }
   end
-  if #items == 0 then error("kekkai: there are no sandboxes (Kekkai: New… makes one)") end
-  return rex.ui.pick{ title = title, placeholder = "Sandbox", items = items }
+  if #items == 0 then error("kekkai: there are no sandboxes (Kekkai: New… makes one)", 0) end
+  return rex.ui.pick{ title = title, placeholder = "Sandbox", items = items, multiple = multiple,
+    confirm = multiple and "Next" or nil }
+end
+
+-- chosen(args, title): the sandbox named in args, else one picked.
+local function chosen(args, title)
+  if args and args.name and args.name ~= "" then return args.name end
+  return picker(title, false)
+end
+
+-- several(args, title): the sandboxes named in args (name = "a b"), else those ticked.
+local function several(args, title)
+  if args and args.name and args.name ~= "" then
+    local names = {}
+    for name in args.name:gmatch("%S+") do names[#names + 1] = name end
+    return names
+  end
+  local names = picker(title, true)
+  if names == nil or #names == 0 then return nil end
+  return names
+end
+
+-- each(names, toolname): the tool on every sandbox, all tried; one error naming those that failed.
+local function each(names, toolname)
+  local failed = {}
+  for _, name in ipairs(names) do
+    local ok, err = pcall(tool, toolname, { name = name })
+    if not ok then failed[#failed + 1] = tostring(err) end
+  end
+  if #failed > 0 then error(table.concat(failed, "\n"), 0) end
+end
+
+-- lifecycle(name, title, toolname, description, ask): an action running toolname on sandboxes; with ask,
+-- after the person confirms it.
+local function lifecycle(name, title, toolname, description, ask)
+  rex.action{
+    name = name,
+    title = title,
+    description = description,
+    category = "Kekkai",
+    keywords = "sandbox " .. toolname,
+    args = { name = "string?" },
+    run = function(ctx, args)
+      local names = several(args, (title:gsub("…$", "")))
+      if names == nil then return end
+      if ask and not (args and args.name) then
+        local what = #names == 1 and names[1] or (#names .. " sandboxes: " .. table.concat(names, ", "))
+        local answer = rex.ui.pick{ title = ask .. " " .. what .. "?", items = {
+          { id = "yes", title = ask .. " " .. what, icon = "server" },
+          { id = "no", title = "Keep " .. (#names == 1 and "it" or "them") },
+        } }
+        if answer ~= "yes" then return end
+      end
+      each(names, toolname)
+    end,
+  }
 end
 
 function M.setup(given)
   given = given or {}
   if type(given.call) ~= "table" or #given.call == 0 then
-    error('kekkai.lua: setup{ call = { "ssh", "HOST", ... } } names how to reach kekkai mcp')
+    error('kekkai.lua: setup{ call = { "ssh", "HOST", ... } } names how to reach kekkai mcp', 0)
   end
   for key, value in pairs(given) do
-    if options[key] == nil and key ~= "call" then error("kekkai.lua: setup has no option " .. key) end
+    if options[key] == nil and key ~= "call" then error("kekkai.lua: setup has no option " .. key, 0) end
     options[key] = value
   end
 
@@ -113,6 +172,13 @@ function M.setup(given)
       if name then tab(ctx, name, {}) end
     end,
   }
+
+  lifecycle("kekkai_stop", "Kekkai: Stop…", "stop",
+    "Shut sandboxes down; their disks stay, and Attach or Shell starts them again")
+  lifecycle("kekkai_sleep", "Kekkai: Sleep…", "sleep",
+    "Save sandboxes' memory to disk and free it; Attach or Shell wakes them where they were")
+  lifecycle("kekkai_destroy", "Kekkai: Destroy…", "destroy",
+    "Remove sandboxes and their disks, for good", "Destroy")
 
   rex.action{
     name = "kekkai_new",

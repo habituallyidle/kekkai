@@ -114,7 +114,7 @@ ssh -t kk-NAME session attach                # the agent's session (examples/ses
 rex server install ssh://kk-NAME             # Rex, once per sandbox (it ends saying there is no systemd: rex -S starts the server)
 ```
 
-In Rex's command palette: `examples/rex/kekkai.lua` (its first lines say how) adds Kekkai: Attach…, Shell… and New…, each opening a tab.
+In Rex's command palette: `examples/rex/kekkai.lua` (its first lines say how) adds Kekkai: Attach…, Shell… and New…, each opening a tab, and Stop…, Sleep… and Destroy….
 
 T3 Code: Settings → Environments → Add environment → SSH, with either host. It downloads itself from GitHub's releases, so the image's `egress` needs `github.com` and `release-assets.githubusercontent.com`; Rex, `pkgs.superlogical.com`, `blob.superlogical.com` and `dl.superlogical.com`.
 
