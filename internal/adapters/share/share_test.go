@@ -748,18 +748,26 @@ func TestConnections(t *testing.T) {
 
 	// Once the first ends, the share may be mounted again.
 	_ = first.conn.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		k := l.dial(t, "s\n")
-		_, _ = k.conn.Write(frame(opInit, 1, 0, initBody(39)))
-		if b, ok := <-k.replies; ok && le.Uint32(b[4:]) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the share stayed taken after its connection ended")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !l.servedAgain(t) {
+		t.Fatal("the share stayed taken after its connection ended")
 	}
+}
+
+// servedAgain dials share s until it is served, for up to 5 seconds. A connection the host
+// closes at once, while it still counts the ones that went before, is tried again.
+func (l *pipeListener) servedAgain(t *testing.T) bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		client, server := net.Pipe()
+		l.conns <- server
+		k := newKernel(t, client)
+		_, err := client.Write(append([]byte("s\n"), frame(opInit, 1, 0, initBody(39))...))
+		b, ok := <-k.replies
+		_ = client.Close()
+		if err == nil && ok && le.Uint32(b[4:]) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // TestGreetingBound: connections that have not named their share are few; one more is closed
@@ -782,17 +790,8 @@ func TestGreetingBound(t *testing.T) {
 	for _, k := range silent {
 		_ = k.conn.Close()
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		k := l.dial(t, "s\n")
-		_, _ = k.conn.Write(frame(opInit, 1, 0, initBody(39)))
-		if b, ok := <-k.replies; ok && le.Uint32(b[4:]) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the share is not served after the silent connections went")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !l.servedAgain(t) {
+		t.Fatal("the share is not served after the silent connections went")
 	}
 }
 

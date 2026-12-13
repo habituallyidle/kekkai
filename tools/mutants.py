@@ -250,25 +250,28 @@ SHARE_MUTANTS = [
 ]
 
 
-TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS), (SHARE, "./internal/core/", SHARE_MUTANTS), (POLICY, "./internal/policy/", POLICY_MUTANTS),
-           (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS), (JOURNAL, "./internal/adapters/fsjournal/", JOURNAL_MUTANTS)]
+# The flags after the package: core.go's mutants cannot change the share table, so they skip its
+# model, the slowest test of the package.
+TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS, ["-skip", "^TestShareModel$"]), (SHARE, "./internal/core/", SHARE_MUTANTS, []),
+           (POLICY, "./internal/policy/", POLICY_MUTANTS, []), (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS, []),
+           (JOURNAL, "./internal/adapters/fsjournal/", JOURNAL_MUTANTS, [])]
 
 
 def main() -> int:
     # Stopped mid-run, it still puts back the file it changed: a mutant left behind ships.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     total = survived = 0
-    for path, package, mutants in TARGETS:
+    for path, package, mutants, flags in TARGETS:
         total += len(mutants)
-        survived += run(path, package, mutants)
+        survived += run(path, package, mutants, flags)
     print(f"\n{total - survived}/{total} mutants killed")
     return 1 if survived else 0
 
 
-def run(path: pathlib.Path, package: str, mutants) -> int:
+def run(path: pathlib.Path, package: str, mutants, flags=()) -> int:
     original = path.read_text()
     survived = 0
-    if subprocess.run(["go", "test", package], capture_output=True).returncode != 0:
+    if subprocess.run(["go", "test", package, *flags], capture_output=True).returncode != 0:
         print(f"The tests of {package} fail before any mutation: fix them first, or every mutant looks killed.")
         return len(mutants)
     try:
@@ -278,7 +281,7 @@ def run(path: pathlib.Path, package: str, mutants) -> int:
                 survived += 1
                 continue
             path.write_text(original.replace(old, new))
-            run = subprocess.run(["go", "test", package], capture_output=True, text=True)
+            run = subprocess.run(["go", "test", package, *flags], capture_output=True, text=True)
             if "[build failed]" in run.stdout or "[setup failed]" in run.stdout:
                 print(f"BROKEN    {name}: the mutant does not compile, so it proves nothing")
                 survived += 1
