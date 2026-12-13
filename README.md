@@ -3,31 +3,7 @@
 
 Firecracker microVM sandboxes for AI agents: create, start, exec, move files, sleep, destroy. No daemon; every command prints JSON.
 
-```mermaid
-flowchart LR
-  subgraph you[Your machines]
-    H["Claude Code, Codex,<br>any MCP harness"]
-    R["Rex, T3 Code, ssh"]
-  end
-  subgraph host[Linux host with KVM]
-    M["kekkai mcp<br>policy.toml"]
-    G["ssh gateway<br>mcp -ssh"]
-    K["kekkai"]
-    E["egress proxy"]
-    subgraph vm[One Firecracker microVM per sandbox]
-      A["kekkai-guest"]
-      S["sshd"]
-    end
-  end
-  H -- "MCP: stdio, over ssh, or HTTP" --> M
-  R -- "ssh NAME@HOST" --> G
-  R -. "ssh kk-NAME (ssh-config)" .-> M
-  M --> K
-  G --> K
-  K -- vsock --> A
-  A --> S
-  vm -- "http(s), allowed hosts only" --> E --> W(("internet"))
-```
+<p align="center"><img src="assets/architecture.svg" width="100%" alt="An agent harness reaches kekkai mcp on a Linux host, which drives kekkai; kekkai boots one jailed Firecracker microVM per sandbox, whose guest starts sshd and the agent session. Rex, T3 Code and ssh reach sandboxes through kekkai mcp connect or the ssh gateway; everything a VM sends out goes through an allowlist egress proxy."></p>
 
 ## Install
 

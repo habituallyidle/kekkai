@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 600" width="1040" height="600" role="img" aria-labelledby="t d">
+  <title id="t">Kekkai's architecture</title>
+  <desc id="d">An agent harness reaches kekkai mcp on a Linux host, which applies a policy and drives kekkai. Kekkai boots one jailed Firecracker microVM per sandbox and talks to its guest agent over vsock; the guest starts sshd and the agent session. Rex, T3 Code and ssh reach a sandbox's sshd through kekkai mcp connect or the ssh gateway. Everything a VM sends out goes through an egress proxy that allows only listed hosts.</desc>
+  <defs>
+    <style>
+      .frame { fill: none; stroke: #d4d4d8; stroke-width: 1.5; stroke-dasharray: 6 5; }
+      .box { fill: #fafafa; stroke: #d4d4d8; stroke-width: 1.25; }
+      .vm { fill: #fff7ed; stroke: #ea580c; stroke-width: 1.5; }
+      .vmback { fill: #fff7ed; stroke: #fdba74; stroke-width: 1.25; }
+      .row { fill: #ffffff; stroke: #fed7aa; stroke-width: 1.25; }
+      .net { fill: #fafafa; stroke: #a1a1aa; stroke-width: 1.25; }
+      .title { font: 600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #18181b; }
+      .mono { font: 600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #18181b; }
+      .sub { font: 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #52525b; }
+      .label { font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #71717a; letter-spacing: 0.08em; }
+      .edge { font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #52525b; }
+      .accent { fill: #c2410c; }
+      .line { stroke: #71717a; stroke-width: 1.5; fill: none; }
+      .dash { stroke: #a1a1aa; stroke-width: 1.25; fill: none; stroke-dasharray: 4 4; }
+      .head { fill: #71717a; }
+      @media (prefers-color-scheme: dark) {
+        .frame { stroke: #3f3f46; }
+        .box { fill: #18181b; stroke: #3f3f46; }
+        .vm { fill: #1c1410; stroke: #f97316; }
+        .vmback { fill: #1c1410; stroke: #9a3412; }
+        .row { fill: #0f0f10; stroke: #7c2d12; }
+        .net { fill: #18181b; stroke: #52525b; }
+        .title, .mono { fill: #f4f4f5; }
+        .sub, .edge { fill: #a1a1aa; }
+        .label { fill: #8b8b94; }
+        .accent { fill: #fb923c; }
+        .line { stroke: #a1a1aa; }
+        .dash { stroke: #52525b; }
+        .head { fill: #a1a1aa; }
+      }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <!-- your machine -->
+  <text class="label" x="20" y="56">YOUR MACHINE</text>
+  <rect class="box" x="20" y="80" width="230" height="86" rx="10"/>
+  <text class="title" x="38" y="114">Agent harness</text>
+  <text class="sub" x="38" y="136">Claude Code, Codex,</text>
+  <text class="sub" x="38" y="153">any MCP client</text>
+
+  <rect class="box" x="20" y="330" width="230" height="104" rx="10"/>
+  <text class="title" x="38" y="364">Rex · T3 Code · ssh</text>
+  <text class="sub" x="38" y="386">ssh kk-NAME, each tool</text>
+  <text class="sub" x="38" y="403">bringing its own server;</text>
+  <text class="sub" x="38" y="420">Rex's palette: kekkai.lua</text>
+
+  <!-- the host -->
+  <rect class="frame" x="290" y="30" width="580" height="540" rx="16"/>
+  <text class="label" x="312" y="56">LINUX HOST WITH KVM</text>
+
+  <rect class="box" x="312" y="80" width="258" height="86" rx="10"/>
+  <text class="mono" x="330" y="114">kekkai mcp</text>
+  <text class="sub" x="330" y="136">policy.toml: images, sizes,</text>
+  <text class="sub" x="330" y="153">egress, secrets</text>
+
+  <rect class="box" x="312" y="196" width="258" height="104" rx="10"/>
+  <text class="mono" x="330" y="230">kekkai</text>
+  <text class="sub" x="330" y="252">no daemon: a command under a</text>
+  <text class="sub" x="330" y="269">file lock, one supervisor per</text>
+  <text class="sub" x="330" y="286">running sandbox</text>
+
+  <rect class="box" x="312" y="330" width="258" height="104" rx="10"/>
+  <text class="title" x="330" y="364">ssh into sandboxes</text>
+  <text class="sub" x="330" y="386"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, monospace">mcp connect</tspan>: ssh-config, no port</text>
+  <text class="sub" x="330" y="403"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, monospace">mcp -ssh :2222</tspan>: the gateway,</text>
+  <text class="sub" x="330" y="420">for every device</text>
+
+  <rect class="box" x="312" y="464" width="258" height="80" rx="10"/>
+  <text class="title" x="330" y="496">Shares and secrets</text>
+  <text class="sub" x="330" y="518">host folders at /shares/NAME;</text>
+  <text class="sub" x="330" y="535">secrets by name, as env vars</text>
+
+  <!-- the VMs -->
+  <rect class="vmback" x="624" y="92" width="226" height="360" rx="12"/>
+  <rect class="vm" x="610" y="80" width="226" height="360" rx="12"/>
+  <text class="title" x="628" y="108">Firecracker microVM</text>
+  <text class="sub" x="628" y="127">one per sandbox, jailed;</text>
+  <text class="sub" x="628" y="143">its own disk, memory kept asleep</text>
+
+  <rect class="row" x="626" y="158" width="194" height="56" rx="8"/>
+  <text class="mono" x="640" y="182">session</text>
+  <text class="sub" x="640" y="201">Claude Code in tmux</text>
+
+  <rect class="row" x="626" y="222" width="194" height="56" rx="8"/>
+  <text class="mono" x="640" y="246">kekkai-guest</text>
+  <text class="sub" x="640" y="265">init · exec · files</text>
+
+  <path class="dash" d="M723,278 L723,352" marker-end="url(#arrow)"/>
+  <text class="edge" x="732" y="312">starts the</text>
+  <text class="edge" x="732" y="328">image's program</text>
+
+  <rect class="row" x="626" y="354" width="194" height="56" rx="8"/>
+  <text class="mono" x="640" y="378">sshd</text>
+  <text class="sub" x="640" y="397">ssh-server, loopback only</text>
+
+  <rect class="box" x="610" y="480" width="226" height="74" rx="10"/>
+  <text class="title" x="628" y="512">Egress proxy</text>
+  <text class="sub" x="628" y="534">listed hosts only, per image</text>
+
+  <!-- the internet -->
+  <circle class="net" cx="966" cy="517" r="44"/>
+  <text class="title" x="966" y="522" text-anchor="middle">internet</text>
+
+  <!-- edges -->
+  <path class="line" d="M250,123 L310,123" marker-end="url(#arrow)"/>
+  <text class="edge" x="269" y="114" text-anchor="middle">MCP</text>
+
+  <path class="line" d="M441,166 L441,194" marker-end="url(#arrow)"/>
+
+  <path class="line" d="M570,250 L624,250" marker-end="url(#arrow)"/>
+  <text class="edge" x="590" y="241" text-anchor="middle">vsock</text>
+
+  <path class="line" d="M250,382 L310,382" marker-end="url(#arrow)"/>
+  <text class="edge" x="269" y="373" text-anchor="middle">ssh</text>
+
+  <path class="line" d="M570,382 L624,382" marker-end="url(#arrow)"/>
+
+  <path class="line" d="M723,440 L723,478" marker-end="url(#arrow)"/>
+  <text class="edge" x="714" y="470" text-anchor="end">http(s)</text>
+
+  <path class="line" d="M836,517 L920,517" marker-end="url(#arrow)"/>
+  <text class="edge" x="878" y="508" text-anchor="middle">allowed</text>
+
+  <!-- the seal: 結界, a bounded field -->
+  <text class="accent" x="1016" y="56" text-anchor="end" font-size="20" font-family="'Hiragino Mincho ProN', 'Yu Mincho', serif">結界</text>
+</svg>
