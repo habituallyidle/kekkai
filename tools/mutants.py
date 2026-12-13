@@ -162,8 +162,18 @@ GATEWAY_MUTANTS = [
      "\t\tif !allowedChannel(from, asked.ChannelType()) {", "\t\tif false {"),
 ]
 
+JOURNAL = pathlib.Path("internal/adapters/fsjournal/fsjournal.go")
+JOURNAL_MUTANTS = [
+    ("a process older than the journal writes it back without what it does not know",
+     "\tif written.Format > Format {", "\tif false {"),
+    ("the journal does not say its format",
+     "json.MarshalIndent(file{Format: Format, Sandboxes: state}, \"\", \"  \")", "json.MarshalIndent(state, \"\", \"  \")"),
+    ("a journal from before formats is not read",
+     "\t\terr = json.Unmarshal(data, &written.Sandboxes)\n", "\t\terr = nil\n"),
+]
+
 TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS), (POLICY, "./internal/policy/", POLICY_MUTANTS),
-           (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS)]
+           (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS), (JOURNAL, "./internal/adapters/fsjournal/", JOURNAL_MUTANTS)]
 
 
 def main() -> int:
