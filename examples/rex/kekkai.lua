@@ -9,6 +9,8 @@
 -- Then `rex config reload`, and in the palette:
 --   Kekkai: Attach…   a tab at a sandbox's agent session (ssh -t kk-NAME session attach)
 --   Kekkai: Shell…    a tab with a shell in a sandbox (ssh kk-NAME)
+--   Kekkai: Open repo… the sandbox of the focused tab's git repository at its branch (the same one
+--                      T3 Code and agents over MCP get), cloned, and a tab at its agent there
 --   Kekkai: New…      make a sandbox, start its agent on a prompt, and sit down at it
 --   Kekkai: Stop…     shut sandboxes down, disks kept (Attach or Shell starts one again)
 --   Kekkai: Sleep…    save their memory and free it (Attach or Shell wakes one where it was)
@@ -16,7 +18,8 @@
 --   Kekkai: Add to Rex…  install Rex in a sandbox and add it as the Rex host kk-NAME (rex -S kk-NAME)
 -- With setup{ rex_hosts = true }, New… does that for every sandbox it makes, and Destroy… removes the host.
 -- Each also runs from the CLI with the sandbox named, and then asks nothing:
--- rex do kekkai_attach name=NAME, rex do kekkai_destroy name="a b"
+-- rex do kekkai_attach name=NAME, rex do kekkai_destroy name="a b", rex do kekkai_open dir=~/code/app image=opencode
+-- When the policy offers several images (each its own agent), Open and New ask which.
 --
 -- Tabs reach a sandbox as `kk-NAME`, which needs `kekkai mcp ssh-config` once (Kekkai's README).
 local M = {}
@@ -47,7 +50,7 @@ local function rex_command()
 end
 
 -- tool(name, input): one of kekkai mcp's tools, its answer decoded. An error says what went wrong.
-local function tool(name, input)
+local function tool(name, input, timeout)
   if options.call == nil then
     error('kekkai.lua is not set up: require("kekkai").setup{ call = { ... } } in init.lua', 0)
   end
@@ -55,7 +58,7 @@ local function tool(name, input)
   for _, word in ipairs(options.call) do argv[#argv + 1] = word end
   argv[#argv + 1] = "call"
   argv[#argv + 1] = name
-  local result, err = rex.exec(argv, { stdin = rex.json.encode(input or {}), timeout = options.timeout })
+  local result, err = rex.exec(argv, { stdin = rex.json.encode(input or {}), timeout = timeout or options.timeout })
   if result == nil then error("kekkai " .. name .. ": " .. tostring(err), 0) end
   local answer = rex.json.decode(result.stdout)
   if not result.ok then
@@ -134,6 +137,60 @@ local function rex_host(name)
     error("kekkai: Rex did not install in " .. name .. ": " .. said:sub(-400), 0)
   end
   rex.exec({ rex_command(), "hosts", "add", host, "ssh://" .. host })
+end
+
+-- rex_host_once(name): as rex_host, unless Rex is in the sandbox already.
+local function rex_host_once(name)
+  local host = options.alias .. name
+  local there = rex.exec({ "ssh", host, "test -x .local/bin/rex" }, { timeout = 60 })
+  if there and there.ok then rex.exec({ rex_command(), "hosts", "add", host, "ssh://" .. host }) else rex_host(name) end
+end
+
+-- agent(args, title): the image, and so the agent, a new sandbox gets: args.image, else the only
+-- one with an agent session, else the person's pick (the default first); nil when they cancel.
+local function agent(args, title)
+  if args and args.image and args.image ~= "" then return args.image end
+  local offer = tool("offer")
+  local items = {}
+  for image, about in pairs(offer.images) do
+    if about.session then
+      local item = { id = image, icon = "server", subtitle = about.about }
+      if image == offer.default_image then table.insert(items, 1, item) else items[#items + 1] = item end
+    end
+  end
+  if #items <= 1 then return items[1] and items[1].id or offer.default_image end
+  return rex.ui.pick{ title = title, placeholder = "Agent", items = items }
+end
+
+-- folder(ctx, args): the folder the action is for: args.dir, else the focused tab's, on this machine.
+local function folder(ctx, args)
+  if args and args.dir and args.dir ~= "" then
+    return (args.dir:gsub("^~", os.getenv("HOME") or "~"))
+  end
+  if not ctx.block_id then error("kekkai: no tab is focused: rex do kekkai_open dir=FOLDER", 0) end
+  local answer = rex.call("block.method", { session_id = ctx.session_id, block_id = ctx.block_id, method = "pwd", params = {} })
+  local url = answer and answer.pwd
+  if type(url) ~= "string" or url == "" then error("kekkai: the focused tab says nothing of its folder", 0) end
+  local host, path = url:match("^file://([^/]*)(/.*)$")
+  if path == nil then error("kekkai: the focused tab's folder is " .. url, 0) end
+  local here = rex.exec({ "hostname" }, { timeout = 10 })
+  local local_names = { [""] = true, localhost = true }
+  if here and here.ok then
+    local name = here.stdout:gsub("%s+$", "")
+    local_names[name] = true
+    local_names[(name:gsub("%..*$", ""))] = true
+  end
+  if not local_names[host] and not local_names[(host:gsub("%..*$", ""))] then
+    error("kekkai: the focused tab is on " .. host .. ", not this machine", 0)
+  end
+  return (path:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end))
+end
+
+-- git(dir, ...): a git command's output in dir, or nil.
+local function git(dir, ...)
+  local result = rex.exec({ "git", "-C", dir, ... }, { timeout = 30 })
+  if result == nil or not result.ok then return nil end
+  return (result.stdout:gsub("%s+$", ""))
 end
 
 -- each(names, toolname): the tool on every sandbox, all tried; one error naming those that failed.
@@ -232,12 +289,33 @@ function M.setup(given)
   }
 
   rex.action{
+    name = "kekkai_open",
+    title = "Kekkai: Open repo…",
+    description = "The sandbox of the focused tab's git repository at its branch, cloned, and a tab at its agent there",
+    category = "Kekkai",
+    keywords = "sandbox open project repository git clone branch agent",
+    args = { dir = "string?", image = "string?" },
+    run = function(ctx, args)
+      local dir = folder(ctx, args)
+      local remote = git(dir, "remote", "get-url", "origin")
+      if remote == nil or remote == "" then
+        error("kekkai: " .. dir .. " is no git repository with a remote origin: a sandbox gets a project by cloning it", 0)
+      end
+      local image = agent(args, "Which agent works on it")
+      if image == nil then return end
+      local opened = tool("open", { remote = remote, branch = git(dir, "branch", "--show-current") or "", image = image }, 900)
+      if options.rex_hosts then rex_host_once(opened.name) end
+      tab(ctx, opened.name, { "session", "attach", opened.dir })
+    end,
+  }
+
+  rex.action{
     name = "kekkai_new",
     title = "Kekkai: New…",
     description = "Make a sandbox, start its agent on a prompt, and attach to it",
     category = "Kekkai",
     keywords = "sandbox create agent claude",
-    args = { name = "string?", prompt = "string?" },
+    args = { name = "string?", prompt = "string?", image = "string?" },
     run = function(ctx, args)
       args = args or {}
       local name = args.name
@@ -250,7 +328,9 @@ function M.setup(given)
         prompt = rex.ui.input{ title = "Its agent's task (empty: none)", placeholder = "Fix the failing login test in …", confirm = "Make it" }
         if prompt == nil then return end
       end
-      tool("create", { name = name })
+      local image = agent(args, "Its agent")
+      if image == nil then return end
+      tool("create", { name = name, image = image })
       if prompt and prompt ~= "" then tool("session_start", { name = name, prompt = prompt }) end
       if options.rex_hosts then rex_host(name) end
       tab(ctx, name, { "session", "attach" })

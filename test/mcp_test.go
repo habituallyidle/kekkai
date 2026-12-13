@@ -215,6 +215,7 @@ func TestMCPSandboxFromMakingToDestroying(t *testing.T) {
 	if listed := h.ok("sandboxes", nil); fmt.Sprint(listed) != "[]" {
 		t.Fatalf("after destroy: %v", listed)
 	}
+	h.refused("not a repository", "open", map[string]any{"remote": "https://me:token@github.com/me/app"})
 	h.refused("no tool", "nothing", nil)
 	h.refused("unknown field", "create", map[string]any{"name": "x", "colour": "red"})
 }
@@ -350,7 +351,7 @@ func TestMCPProtocol(t *testing.T) {
 			names = append(names, tool.Name)
 		}
 		slices.Sort(names)
-		if want := "create destroy offer read_file run sandboxes session_screen session_send session_start sleep start stop write_file"; strings.Join(names, " ") != want {
+		if want := "create destroy offer open read_file run sandboxes session_screen session_send session_start sleep start stop write_file"; strings.Join(names, " ") != want {
 			t.Fatalf("%s: the tools are %v", how, names)
 		}
 		if got := session.InitializeResult().Instructions; got != "Sandboxes for this test." {

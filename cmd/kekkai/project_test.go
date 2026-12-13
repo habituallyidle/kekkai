@@ -1,0 +1,48 @@
+package main
+
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/habituallyidle/kekkai/internal/policy"
+)
+
+// The script open runs in a sandbox, run here against a repository on this machine.
+func TestOpenClonesOnceAndChecksOutTheBranch(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin := filepath.Join(dir, "origin")
+	git("init", "-q", origin)
+	git("-C", origin, "commit", "-q", "--allow-empty", "-m", "one")
+	git("-C", origin, "branch", "feature")
+	run := func(p policy.Project) (string, error) {
+		out, err := exec.Command("sh", "-c", checkout(p)).CombinedOutput()
+		return string(out), err
+	}
+	work := filepath.Join(dir, "work", "app")
+	for _, c := range []struct{ branch, want string }{{"", "main"}, {"feature", "feature"}, {"feature", "feature"}, {"new", "new"}, {"main", "main"}} {
+		if out, err := run(policy.Project{Dir: work, Remote: origin, Branch: c.branch, Key: "app"}); err != nil {
+			t.Fatalf("branch %q: %v %s", c.branch, err, out)
+		}
+		if got := git("-C", work, "branch", "--show-current"); got != c.want {
+			t.Fatalf("branch %q: checked out %q, want %q", c.branch, got, c.want)
+		}
+	}
+	other := filepath.Join(dir, "other")
+	git("init", "-q", other)
+	out, err := run(policy.Project{Dir: filepath.Join(dir, "work", "other"), Remote: other, Key: "other"})
+	if err == nil || !strings.Contains(out, "this sandbox is the project app, not other") {
+		t.Fatalf("a sandbox opened for another project: %v %s", err, out)
+	}
+}

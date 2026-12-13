@@ -26,7 +26,7 @@ default_secrets = ["CLAUDE_CODE_OAUTH_TOKEN"]
 shares = []            # host folders every sandbox gets, "NAME:ro" or "NAME:rw" (kekkai init -share)
 env = { LANG = "C.UTF-8" }
 session = "session"    # the image's program that keeps an agent's session (examples/session)
-acp = "claude-agent-acp"  # its ACP agent, for kekkai acp (T3 Code); any ACP agent: codex-acp, opencode acp, …
+acp = "agent acp"      # its agent over ACP (examples/agent), for kekkai acp (T3 Code)
 
 [images.dev.ssh]       # sshd in the sandbox (examples/ssh-server): ssh, Rex and T3 Code reach it
 program = "ssh-server"

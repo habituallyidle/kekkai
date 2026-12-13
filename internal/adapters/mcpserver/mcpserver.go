@@ -22,6 +22,7 @@ type Sandboxes interface {
 	Offer(context.Context) (any, error)
 	List(context.Context) (any, error)
 	Create(context.Context, Create) (any, error)
+	Project(context.Context, Open) (any, error)
 	Start(context.Context, string) (any, error)
 	Stop(context.Context, string) (any, error)
 	Sleep(context.Context, string) (any, error)
@@ -46,6 +47,12 @@ type Create struct {
 	MemMiB  *int      `json:"mem_mib,omitempty" jsonschema:"memory; left out, the image's"`
 	VCPUs   *int      `json:"vcpus,omitempty" jsonschema:"processors; left out, the image's"`
 	Secrets *[]string `json:"secrets,omitempty" jsonschema:"names from offer(); left out, the image's defaults"`
+}
+
+type Open struct {
+	Remote string `json:"remote" jsonschema:"the repository as git has it: https://github.com/owner/repo or git@github.com:owner/repo"`
+	Branch string `json:"branch,omitempty" jsonschema:"checked out; made from what was cloned when the remote has none; left out, the remote's default"`
+	Image  string `json:"image,omitempty" jsonschema:"one of offer()'s images, and so its agent; left out, the default"`
 }
 
 type Run struct {
@@ -87,7 +94,7 @@ type SessionSend struct {
 // instructions is what a client is told about the tools when the policy says nothing of its own.
 const instructions = "Sandboxes: small VMs (Kekkai, Firecracker), each with its own disk and a way out to only the hosts offer() lists. " +
 	"Use one to run code you would not run where you are, or to give a coding agent a machine of its own.\n" +
-	"create(name) makes and starts one; it stays, files and all, until stop or destroy. run() runs a shell command in it; " +
+	"create(name) makes and starts one; open(remote, branch) makes one for a git repository, cloned; it stays, files and all, until stop or destroy. run() runs a shell command in it; " +
 	"read_file and write_file move text in and out. An image with a session program keeps one agent session: " +
 	"session_start(name, prompt) starts it on a task, session_screen shows its terminal, session_send types into it.\n" +
 	"Secrets are asked for by name (offer() lists them) and become environment variables in the sandbox. Their values are in " +
@@ -142,6 +149,9 @@ func tools(s Sandboxes) []tool {
 			func(ctx context.Context, _ None) (any, error) { return s.List(ctx) }),
 		define("create", "Make a sandbox and start it. It keeps running, with its files, until stop or destroy. "+
 			"The same call again changes nothing; a different size or secrets for an existing name is refused.", s.Create),
+		define("open", "The sandbox for a git repository at a branch, with an image's agent: made and started when needed, "+
+			"the repository cloned into it (over https, with GH_TOKEN when the sandbox has it) and the branch checked out. "+
+			"The same repository, branch and image are always the same sandbox, whoever asks. Answers its name and the folder to work in.", s.Project),
 		define("start", "Start a stopped sandbox (its disk as it was), or wake a sleeping one (its programs where they were).",
 			func(ctx context.Context, in Name) (any, error) { return s.Start(ctx, in.Name) }),
 		define("stop", "Stop a sandbox: its programs end, its disk stays.",

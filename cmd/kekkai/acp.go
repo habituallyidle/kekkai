@@ -10,8 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"strings"
 
@@ -69,36 +67,39 @@ func (a agents) ACP(name string) (any, error) {
 	return exit(0), nil
 }
 
-// acpClient is `kekkai acp MCP...`: an ACP agent for a client such as T3 Code, on this command's
-// input and output, whose sessions run in sandboxes. MCP is the command that runs `kekkai mcp`
-// with its policy, here or over ssh (`ssh HOST kekkai-mcp`), as in an MCP client's
-// configuration. A session's project folder is cloned into the sandbox named after its
-// repository, from its git remote origin, at the folder's branch; the work comes back the way
-// it leaves any sandbox, pushed.
-func acpClient(mcp []string) error {
-	if len(mcp) == 0 {
-		return fmt.Errorf("%w: acp MCP...: the command that runs kekkai mcp, such as ssh HOST kekkai-mcp", core.ErrInvalid)
+// acpClient is `kekkai acp [-image IMAGE] MCP...`: an ACP agent for a client such as T3 Code, on
+// this command's input and output, whose sessions run in sandboxes with the image's agent (the
+// policy's default without -image). MCP is the command that runs `kekkai mcp` with its policy,
+// here or over ssh (`ssh HOST kekkai-mcp`), as in an MCP client's configuration. A session's
+// project folder is opened as Rex and agents over MCP open one (the tool open): the sandbox of its
+// repository at its branch, cloned from its git remote origin; the work comes back the way it
+// leaves any sandbox, pushed.
+func acpClient(args []string) error {
+	image := ""
+	if len(args) >= 2 && args[0] == "-image" {
+		image, args = args[1], args[2:]
+	}
+	mcp := args
+	if len(mcp) == 0 || strings.HasPrefix(mcp[0], "-") {
+		return fmt.Errorf("%w: acp [-image IMAGE] MCP...: MCP is the command that runs kekkai mcp, such as ssh HOST kekkai-mcp", core.ErrInvalid)
 	}
 	open := func(ctx context.Context, cwd string) (io.ReadWriteCloser, string, error) {
-		p, err := project(ctx, cwd)
+		remote, branch, err := project(ctx, cwd)
 		if err != nil {
 			return nil, "", err
 		}
-		if _, err := mcpCall(ctx, mcp, "create", map[string]any{"name": p.sandbox}); err != nil {
-			return nil, "", fmt.Errorf("the sandbox %s: %w", p.sandbox, err)
-		}
-		ran, err := mcpCall(ctx, mcp, "run", map[string]any{"name": p.sandbox, "command": p.checkout(), "timeout_seconds": 600})
+		answer, err := mcpCall(ctx, mcp, "open", map[string]any{"remote": remote, "branch": branch, "image": image})
 		if err != nil {
-			return nil, "", fmt.Errorf("the clone in %s: %w", p.sandbox, err)
+			return nil, "", fmt.Errorf("the sandbox for %s: %w", remote, err)
 		}
-		var result struct {
-			ExitCode int    `json:"exit_code"`
-			Stderr   string `json:"stderr"`
+		var opened struct {
+			Name string `json:"name"`
+			Dir  string `json:"dir"`
 		}
-		if err := json.Unmarshal(ran, &result); err != nil || result.ExitCode != 0 {
-			return nil, "", fmt.Errorf("the clone of %s in %s: %s", p.remote, p.sandbox, strings.TrimSpace(result.Stderr))
+		if err := json.Unmarshal(answer, &opened); err != nil || opened.Name == "" || opened.Dir == "" {
+			return nil, "", fmt.Errorf("the sandbox for %s: kekkai mcp answered %s", remote, answer)
 		}
-		cmd := exec.Command(mcp[0], append(append([]string{}, mcp[1:]...), "acp", p.sandbox)...)
+		cmd := exec.Command(mcp[0], append(append([]string{}, mcp[1:]...), "acp", opened.Name)...)
 		cmd.Stderr = os.Stderr
 		in, err := cmd.StdinPipe()
 		if err != nil {
@@ -111,7 +112,7 @@ func acpClient(mcp []string) error {
 		if err := cmd.Start(); err != nil {
 			return nil, "", err
 		}
-		return &process{cmd: cmd, in: in, out: out}, p.dir, nil
+		return &process{cmd: cmd, in: in, out: out}, opened.Dir, nil
 	}
 	return acpbridge.New(open, version()).Serve(context.Background(), os.Stdin, os.Stdout)
 }
@@ -162,91 +163,21 @@ func mcpCall(ctx context.Context, mcp []string, tool string, arguments any) (jso
 	return out, nil
 }
 
-// projectFolder is a client's folder as a sandbox has it.
-type projectFolder struct {
-	sandbox string // named after the repository
-	dir     string // the folder in the sandbox
-	remote  string // what it is cloned from
-	branch  string // what it has checked out; empty: the remote's default
-}
-
-var notName = regexp.MustCompile(`[^a-z0-9]+`)
-
-// sandboxName is a name a sandbox may have, made of s.
-func sandboxName(s string) string {
-	name := strings.Trim(notName.ReplaceAllString(strings.ToLower(s), "-"), "-")
-	if len(name) > 40 {
-		name = strings.TrimRight(name[:40], "-")
-	}
-	if name == "" {
-		name = "project"
-	}
-	return name
-}
-
-// project is the folder cwd of the client's machine as a sandbox has it: its repository's
-// sandbox, and there, a folder named as the work tree is.
-func project(ctx context.Context, cwd string) (projectFolder, error) {
+// project is the repository of the client's folder cwd, as its git remote origin has it, and the
+// branch the folder has checked out ("" when none).
+func project(ctx context.Context, cwd string) (remote, branch string, err error) {
 	git := func(args ...string) (string, error) {
 		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", cwd}, args...)...).Output()
 		return strings.TrimSpace(string(out)), err
 	}
 	top, err := git("rev-parse", "--show-toplevel")
 	if err != nil {
-		return projectFolder{}, fmt.Errorf("%s is in no git repository: a sandbox gets a project by cloning it", cwd)
+		return "", "", fmt.Errorf("%s is in no git repository: a sandbox gets a project by cloning it", cwd)
 	}
-	remote, err := git("remote", "get-url", "origin")
+	remote, err = git("remote", "get-url", "origin")
 	if err != nil || remote == "" {
-		return projectFolder{}, fmt.Errorf("%s has no git remote origin: a sandbox gets a project by cloning it", top)
+		return "", "", fmt.Errorf("%s has no git remote origin: a sandbox gets a project by cloning it", top)
 	}
-	common, err := git("rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return projectFolder{}, err
-	}
-	branch, _ := git("branch", "--show-current")
-	repository := filepath.Base(filepath.Dir(common)) // the main work tree's folder, a worktree's too
-	return projectFolder{
-		sandbox: sandboxName(repository),
-		dir:     "/work/" + sandboxName(filepath.Base(top)),
-		remote:  httpsRemote(remote),
-		branch:  branch,
-	}, nil
-}
-
-var scpRemote = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.+)$`)
-
-// httpsRemote is remote over https: a sandbox has no ssh key, and a token for https when it is
-// given one.
-func httpsRemote(remote string) string {
-	if rest, ok := strings.CutPrefix(remote, "ssh://"); ok {
-		if at := strings.Index(rest, "@"); at >= 0 {
-			rest = rest[at+1:]
-		}
-		host, path, _ := strings.Cut(rest, "/")
-		host, _, _ = strings.Cut(host, ":") // an ssh port is no https port
-		return "https://" + host + "/" + path
-	}
-	if !strings.Contains(remote, "://") {
-		if m := scpRemote.FindStringSubmatch(remote); m != nil {
-			return "https://" + m[1] + "/" + m[2]
-		}
-	}
-	return remote
-}
-
-// checkout is the shell script that clones the project into its folder once, and checks out its
-// branch: the remote's when it has one, else a new one from what was cloned. With $GH_TOKEN,
-// git uses it for GitHub over https, to clone and to push.
-func (p projectFolder) checkout() string {
-	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-	script := `set -e
-if [ -n "$GH_TOKEN" ]; then git config --global credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'; fi
-if [ ! -d ` + q(p.dir) + `/.git ]; then git clone -q ` + q(p.remote) + ` ` + q(p.dir) + `; fi
-cd ` + q(p.dir) + `
-git fetch -q origin || true
-`
-	if p.branch != "" {
-		script += `git checkout -q ` + q(p.branch) + ` 2>/dev/null || git checkout -q -b ` + q(p.branch) + "\n"
-	}
-	return script
+	branch, _ = git("branch", "--show-current")
+	return remote, branch, nil
 }

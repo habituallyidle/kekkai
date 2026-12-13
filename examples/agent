@@ -1,0 +1,31 @@
+#!/bin/sh
+# agent: an image's agent, here Claude Code, as /usr/local/bin/agent. Everything else knows the
+# agent only through this: session (the agent in tmux: ssh, Rex, MCP's session_*) and the
+# policy's `acp = "agent acp"` (kekkai acp: T3 Code). Another agent is another copy of this file.
+#
+#   agent new [PROMPT]   a new conversation in this folder, on PROMPT when given
+#   agent continue       this folder's last conversation, else a new one
+#   agent acp            the agent over ACP on standard input and output
+#
+# With $MCP_URL (the policy's env) and $MCP_KEY (a secret), the agent is told once of that MCP
+# server, as $MCP_NAME (default mcp), with the key as its bearer token.
+set -eu
+if [ -n "${MCP_URL:-}" ] && [ -n "${MCP_KEY:-}" ] && [ ! -e "$HOME/.agent-mcp" ]; then
+  claude mcp add --transport http --scope user "${MCP_NAME:-mcp}" "$MCP_URL" --header "Authorization: Bearer $MCP_KEY" >/dev/null 2>&1 &&
+    : > "$HOME/.agent-mcp" || true
+fi
+# Claude Code asks once of each folder whether to trust it; the sandbox is the boundary, so it
+# does, in the folder it starts in.
+if [ -e "$HOME/.claude.json" ] && [ "${1:-new}" != acp ]; then
+  jq --arg d "$(pwd)" '.projects[$d] += {hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true}' \
+    "$HOME/.claude.json" > "$HOME/.claude.json.new" && mv "$HOME/.claude.json.new" "$HOME/.claude.json" || rm -f "$HOME/.claude.json.new"
+fi
+case ${1:-new} in
+  new) if [ -n "${2:-}" ]; then exec claude -- "$2"; else exec claude; fi ;;
+  continue)
+    # Claude Code keeps a folder's conversations under a name made of its path.
+    if ls "$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"/*.jsonl >/dev/null 2>&1; then exec claude --continue; fi
+    exec claude ;;
+  acp) exec claude-agent-acp ;;
+  *) sed -n '2,11p' "$0" | cut -c3- >&2; exit 2 ;;
+esac

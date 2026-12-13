@@ -132,6 +132,31 @@ POLICY_MUTANTS = [
      "\tif server == nil {\n\t\treturn SSH{}, fmt.Errorf(", "\tif server == nil {\n\t\tserver = &SSH{}\n\t}\n\tif false {\n\t\treturn SSH{}, fmt.Errorf("),
 ]
 
+# Which sandbox open gives a project: caught by internal/policy/project_model_test.go.
+PROJECT = pathlib.Path("internal/policy/project.go")
+PROJECT_MUTANTS = [
+    ("a branch its name spells otherwise shares a sandbox (fix/login, fix-login)",
+     "exact && name(branch) == branch", "exact"),
+    ("an image its name spells otherwise shares a sandbox",
+     "name(image) == image", "true"),
+    ("the image is not in the name",
+     "if image != p.DefaultImage {\n\t\tparts", "if false {\n\t\tparts"),
+    ("the image goes after the branch, where branch x-plain meets image plain",
+     "parts, exact = append([]string{name(image)}, parts...), name(image) == image", "parts, exact = append(parts, name(image)), name(image) == image"),
+    ("a long name is not cut",
+     "if !exact || len(full) > 40 {", "if !exact {"),
+    ("one repository spelled two ways is two projects",
+     "strings.ToLower(u.Host) + strings.TrimSuffix(strings.TrimRight(u.Path, \"/\"), \".git\")", "u.Host + u.Path"),
+    ("a remote may carry a password",
+     "u.User != nil || ", ""),
+    ("a remote may carry shell",
+     "\" \\t\\r\\n'\\\"\\\\$`;|&<>\"", "\" \""),
+    ("a branch may hold ..",
+     "strings.Contains(branch, \"..\") || ", ""),
+    ("a project of an image the policy lacks is granted",
+     "if _, ok := p.Images[image]; !ok {", "if false {"),
+]
+
 GATEWAY = pathlib.Path("internal/adapters/sshgateway/sshgateway.go")
 GATEWAY_MUTANTS = [
     ("a key listed with options logs in, its limits not kept",
@@ -253,7 +278,7 @@ SHARE_MUTANTS = [
 # The flags after the package: core.go's mutants cannot change the share table, so they skip its
 # model, the slowest test of the package.
 TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS, ["-skip", "^TestShareModel$"]), (SHARE, "./internal/core/", SHARE_MUTANTS, []),
-           (POLICY, "./internal/policy/", POLICY_MUTANTS, []), (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS, []),
+           (POLICY, "./internal/policy/", POLICY_MUTANTS, []), (PROJECT, "./internal/policy/", PROJECT_MUTANTS, ["-run", "Project"]), (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS, []),
            (JOURNAL, "./internal/adapters/fsjournal/", JOURNAL_MUTANTS, [])]
 
 

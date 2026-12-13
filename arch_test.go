@@ -28,8 +28,8 @@ func allowed(pkg, imp string) bool {
 	switch {
 	case pkg == "internal/core":
 		return in("errors", "fmt", "net/netip", "sort", "strings")
-	case pkg == "internal/policy": // decides what a caller of kekkai mcp gets, and touches nothing
-		return in("errors", "fmt", "sort", "strings") || target == "internal/core"
+	case pkg == "internal/policy": // decides what a caller of kekkai mcp gets, and touches nothing: computation only
+		return in("crypto/sha256", "encoding/hex", "errors", "fmt", "net/url", "path", "regexp", "sort", "strings") || target == "internal/core"
 	case pkg == "internal/ports":
 		return in("context", "io") || target == "internal/core"
 	case pkg == "internal/app":
