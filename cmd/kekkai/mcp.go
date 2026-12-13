@@ -282,6 +282,9 @@ func (a agents) Create(_ context.Context, in mcpserver.Create) (any, error) {
 		if plan.Env != nil {
 			body["env"] = plan.Env
 		}
+		if plan.Shares != nil {
+			body["shares"] = plan.Shares
+		}
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err

@@ -16,6 +16,7 @@ egress = ["github.com", "*.github.com", "registry.npmjs.org", "pypi.org", "files
 services = []          # host services, by the names kekkai init -service gave them
 secrets = ["GH_TOKEN"] # from this process's environment, by name, to the sandbox's
 default_secrets = []
+shares = []            # host folders every sandbox gets, "NAME:ro" or "NAME:rw" (kekkai init -share)
 env = { LANG = "C.UTF-8" }
 # session = "session"  # the image's program that keeps an agent's session (start, screen, send)
 

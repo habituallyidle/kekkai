@@ -14,7 +14,7 @@ func example() Policy {
 	return Policy{Prefix: "cc-", MaxSandboxes: 2, DefaultImage: "agent", Images: map[string]Image{
 		"agent": {About: "an agent's machine", Session: "session", MemMiB: 1024, MaxMemMiB: 2048, VCPUs: 2, MaxVCPUs: 4,
 			Egress: []string{"github.com"}, Services: []string{"mcp.internal"}, Secrets: []string{"LOGIN", "KEY", "SPARE"}, DefaultSecrets: []string{"LOGIN"},
-			Env: map[string]string{"LANG": "C.UTF-8"}, SSH: &SSH{Program: "ssh-server", Port: 2222, User: "agent", AuthorizedKeys: "~/.ssh/authorized_keys"}},
+			Shares: []string{"notes:rw", "tools:ro"}, Env: map[string]string{"LANG": "C.UTF-8"}, SSH: &SSH{Program: "ssh-server", Port: 2222, User: "agent", AuthorizedKeys: "~/.ssh/authorized_keys"}},
 		"plain": {MemMiB: 256, MaxMemMiB: 512, VCPUs: 1, MaxVCPUs: 1},
 	}}
 }
@@ -35,13 +35,13 @@ func refused(t *testing.T, words string, err error) {
 func TestARequestGetsThePolicysSandbox(t *testing.T) {
 	plan, err := make_(Request{Name: "fix-login"})
 	want := Plan{ID: "cc-fix-login", Image: "agent", MemMiB: 1024, VCPUs: 2, Egress: []string{"github.com"}, Services: []string{"mcp.internal"},
-		Workload: []string{"ssh-server"}, Secrets: []string{"LOGIN"},
+		Workload: []string{"ssh-server"}, Secrets: []string{"LOGIN"}, Shares: []string{"notes:rw", "tools:ro"},
 		Env: map[string]string{"LANG": "C.UTF-8", "SSH_PORT": "2222", "SSH_AUTHORIZED_KEYS": "ssh-ed25519 AAAA me\n"}}
 	if err != nil || !reflect.DeepEqual(plan, want) {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	// An image without an ssh server boots into nothing, and has no environment it did not ask for.
-	if plan, err := make_(Request{Name: "p", Image: "plain"}); err != nil || plan.Workload != nil || plan.Env != nil || plan.Secrets != nil {
+	if plan, err := make_(Request{Name: "p", Image: "plain"}); err != nil || plan.Workload != nil || plan.Env != nil || plan.Secrets != nil || plan.Shares != nil {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	// The image's own environment is the policy's: a plan does not change it.
@@ -128,6 +128,8 @@ func TestAMistakeInTheFileIsSaidWhenItIsLoaded(t *testing.T) {
 			p.Images["agent"] = i
 		},
 		"default secret": func(p *Policy) { i := p.Images["plain"]; i.DefaultSecrets = []string{"X"}; p.Images["plain"] = i },
+		"shares":         func(p *Policy) { i := p.Images["plain"]; i.Shares = []string{"notes:rx"}; p.Images["plain"] = i },
+		"shares ":        func(p *Policy) { i := p.Images["plain"]; i.Shares = []string{"a:ro", "a:rw"}; p.Images["plain"] = i },
 	} {
 		p := example()
 		change(&p)

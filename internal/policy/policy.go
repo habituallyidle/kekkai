@@ -38,17 +38,20 @@ type Image struct {
 	About string `toml:"about"`
 	// Session is the image's program that keeps an agent's session (start [DIR] with the prompt
 	// on standard input, screen N, send with the text on standard input); empty: none.
-	Session        string            `toml:"session"`
-	MemMiB         int               `toml:"mem_mib"`
-	MaxMemMiB      int               `toml:"max_mem_mib"`
-	VCPUs          int               `toml:"vcpus"`
-	MaxVCPUs       int               `toml:"max_vcpus"`
-	Egress         []string          `toml:"egress"`
-	Services       []string          `toml:"services"`
-	Secrets        []string          `toml:"secrets"`
-	DefaultSecrets []string          `toml:"default_secrets"`
-	Env            map[string]string `toml:"env"`
-	SSH            *SSH              `toml:"ssh"`
+	Session        string   `toml:"session"`
+	MemMiB         int      `toml:"mem_mib"`
+	MaxMemMiB      int      `toml:"max_mem_mib"`
+	VCPUs          int      `toml:"vcpus"`
+	MaxVCPUs       int      `toml:"max_vcpus"`
+	Egress         []string `toml:"egress"`
+	Services       []string `toml:"services"`
+	Secrets        []string `toml:"secrets"`
+	DefaultSecrets []string `toml:"default_secrets"`
+	// Shares are the host's folders every sandbox of the image gets, as NAME:ro or NAME:rw, by
+	// the names kekkai init -share gave them. A caller cannot ask for one, nor change its mode.
+	Shares []string          `toml:"shares"`
+	Env    map[string]string `toml:"env"`
+	SSH    *SSH              `toml:"ssh"`
 }
 
 // Policy is one policy file.
@@ -89,6 +92,9 @@ func (p Policy) Check() error {
 		}
 		if _, err := core.NormalizeServices(image.Services); err != nil {
 			return fmt.Errorf("images.%s: services: %w", name, err)
+		}
+		if _, err := core.NormalizeShares(image.Shares); err != nil {
+			return fmt.Errorf("images.%s: shares: %w", name, err)
 		}
 		for _, secret := range image.DefaultSecrets {
 			if !contains(image.Secrets, secret) {
@@ -144,6 +150,7 @@ type Plan struct {
 	Workload []string
 	Env      map[string]string
 	Secrets  []string
+	Shares   []string
 }
 
 // Make decides what a request gets. existing is the ids Kekkai has now; has says whether the
@@ -170,7 +177,7 @@ func (p Policy) Make(existing []core.ID, has func(secret string) bool, r Request
 	if !contains(existing, id) && ours >= p.MaxSandboxes {
 		return Plan{}, fmt.Errorf("%w: there are already %d sandboxes, the most this host allows: destroy one first", ErrRefused, ours)
 	}
-	plan := Plan{ID: id, Image: name, MemMiB: image.MemMiB, VCPUs: image.VCPUs, Egress: image.Egress, Services: image.Services}
+	plan := Plan{ID: id, Image: name, MemMiB: image.MemMiB, VCPUs: image.VCPUs, Egress: image.Egress, Services: image.Services, Shares: image.Shares}
 	if r.MemMiB != nil {
 		plan.MemMiB = *r.MemMiB
 	}
@@ -230,6 +237,7 @@ func (p Policy) Offer() map[string]any {
 			"vcpus":   fmt.Sprintf("%d (up to %d)", image.VCPUs, image.MaxVCPUs),
 			"reaches": append(append([]string{}, image.Egress...), image.Services...),
 			"secrets": secrets,
+			"shares":  append([]string{}, image.Shares...),
 			"ssh":     image.SSH != nil,
 			"session": image.Session != "",
 		}

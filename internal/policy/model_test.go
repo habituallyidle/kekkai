@@ -32,7 +32,7 @@ import (
 //  3. Size is within the image's bounds, and is what was asked for when something was.
 //  4. Secrets given are offered by the image, held by the host, given once each, and are what
 //     was asked for (nil: the image's defaults).
-//  5. Hosts reached are the image's, never more; the environment is the image's, with the ssh
+//  5. Hosts reached and folders shared are the image's, never more; the environment is the image's, with the ssh
 //     server's port and keys exactly when the image has one, and never a secret.
 //  6. Others' sandboxes are untouched by a caller's create or destroy.
 //  7. Every refusal is ErrRefused and changes nothing.
@@ -134,6 +134,9 @@ func checkDecision(t *testing.T, p Policy, r Request, plan Plan, err error, trac
 	}
 	if !slices.Equal(plan.Egress, image.Egress) || !slices.Equal(plan.Services, image.Services) {
 		fail(5, "reaches %v %v", plan.Egress, plan.Services)
+	}
+	if !slices.Equal(plan.Shares, image.Shares) {
+		fail(5, "shares %v", plan.Shares)
 	}
 	env := map[string]string{}
 	for key, value := range image.Env {
