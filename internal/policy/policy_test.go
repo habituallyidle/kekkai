@@ -14,7 +14,7 @@ func example() Policy {
 	return Policy{Prefix: "cc-", MaxSandboxes: 2, DefaultImage: "agent", Images: map[string]Image{
 		"agent": {About: "an agent's machine", Session: "session", MemMiB: 1024, MaxMemMiB: 2048, VCPUs: 2, MaxVCPUs: 4,
 			Egress: []string{"github.com"}, Services: []string{"mcp.internal"}, Secrets: []string{"LOGIN", "KEY", "SPARE"}, DefaultSecrets: []string{"LOGIN"},
-			Env: map[string]string{"LANG": "C.UTF-8"}, SSH: &SSH{Program: "ssh-server", Port: 2222, AuthorizedKeys: "~/.ssh/authorized_keys"}},
+			Env: map[string]string{"LANG": "C.UTF-8"}, SSH: &SSH{Program: "ssh-server", Port: 2222, User: "agent", AuthorizedKeys: "~/.ssh/authorized_keys"}},
 		"plain": {MemMiB: 256, MaxMemMiB: 512, VCPUs: 1, MaxVCPUs: 1},
 	}}
 }
@@ -108,14 +108,25 @@ func TestThereIsAMost(t *testing.T) {
 
 func TestAMistakeInTheFileIsSaidWhenItIsLoaded(t *testing.T) {
 	for words, change := range map[string]func(*Policy){
-		"prefix":         func(p *Policy) { p.Prefix = "cc" },
-		"prefix ":        func(p *Policy) { p.Prefix = "a-b-" },
-		"prefix  ":       func(p *Policy) { p.Prefix = "CC-" },
-		"max_sandboxes":  func(p *Policy) { p.MaxSandboxes = 0 },
-		"default_image":  func(p *Policy) { p.DefaultImage = "none" },
-		"mem_mib":        func(p *Policy) { i := p.Images["plain"]; i.MemMiB = 1024; p.Images["plain"] = i },
-		"vcpus":          func(p *Policy) { i := p.Images["plain"]; i.VCPUs = 0; p.Images["plain"] = i },
-		"ssh":            func(p *Policy) { i := p.Images["agent"]; i.SSH = &SSH{Program: "s"}; p.Images["agent"] = i },
+		"prefix":        func(p *Policy) { p.Prefix = "cc" },
+		"prefix ":       func(p *Policy) { p.Prefix = "a-b-" },
+		"prefix  ":      func(p *Policy) { p.Prefix = "CC-" },
+		"max_sandboxes": func(p *Policy) { p.MaxSandboxes = 0 },
+		"default_image": func(p *Policy) { p.DefaultImage = "none" },
+		"mem_mib":       func(p *Policy) { i := p.Images["plain"]; i.MemMiB = 1024; p.Images["plain"] = i },
+		"vcpus":         func(p *Policy) { i := p.Images["plain"]; i.VCPUs = 0; p.Images["plain"] = i },
+		"ssh":           func(p *Policy) { i := p.Images["agent"]; i.SSH = &SSH{Program: "s", User: "u"}; p.Images["agent"] = i },
+		"user":          func(p *Policy) { i := p.Images["agent"]; i.SSH = &SSH{Program: "s", Port: 22}; p.Images["agent"] = i },
+		"user ": func(p *Policy) {
+			i := p.Images["agent"]
+			i.SSH = &SSH{Program: "s", Port: 22, User: "-x"}
+			p.Images["agent"] = i
+		},
+		"user  ": func(p *Policy) {
+			i := p.Images["agent"]
+			i.SSH = &SSH{Program: "s", Port: 22, User: "a b"}
+			p.Images["agent"] = i
+		},
 		"default secret": func(p *Policy) { i := p.Images["plain"]; i.DefaultSecrets = []string{"X"}; p.Images["plain"] = i },
 	} {
 		p := example()
@@ -134,6 +145,18 @@ func TestOfferSaysWhatMayBeAskedFor(t *testing.T) {
 	for _, words := range []string{"default_image:agent", "LOGIN:given by default", "KEY:on request", "mem_mib:1024 (up to 2048)", "reaches:[github.com mcp.internal]", "ssh:true"} {
 		if !strings.Contains(offer, words) {
 			t.Errorf("the offer does not say %q: %s", words, offer)
+		}
+	}
+}
+
+func TestALoginReachesTheServerItsImageHasNow(t *testing.T) {
+	p := example()
+	if server, err := p.Login("agent"); err != nil || server != *p.Images["agent"].SSH {
+		t.Fatalf("agent: %+v %v", server, err)
+	}
+	for _, image := range []string{"plain", "missing", ""} { // no server, no longer offered, none
+		if _, err := p.Login(image); !errors.Is(err, ErrRefused) {
+			t.Errorf("%q: %v", image, err)
 		}
 	}
 }

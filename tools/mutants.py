@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Checks that the model checkers have teeth: each deliberate bug below must make it fail.
 
-A surviving mutant means either the property that would catch it is missing from
-internal/core/model_test.go, or the mutated code is redundant and should be deleted.
+A surviving mutant means either the property that would catch it is missing from its
+package's tests (the model checkers of core and policy, the ssh gateway's), or the mutated code is redundant and should be deleted.
 Run from the repository root: python3 tools/mutants.py
 """
 import pathlib
+import signal
 import subprocess
 import sys
 
@@ -113,12 +114,59 @@ POLICY_MUTANTS = [
      "\t\tplan.Env[\"SSH_AUTHORIZED_KEYS\"] = keys\n", ""),
     ("the ssh server is not started",
      "\t\tplan.Workload = []string{image.SSH.Program}\n", ""),
+    ("an ssh server with no user is a policy",
+     "case image.SSH != nil && (!account(image.SSH.User) || image.SSH.User[0] == '-'):", "case false:"),
+    ("an account may have any character",
+     "&& r != '_' && r != '-'", "&& false"),
+    ("a login reaches a sandbox whose image has no ssh server",
+     "\tif server == nil {\n\t\treturn SSH{}, fmt.Errorf(", "\tif server == nil {\n\t\tserver = &SSH{}\n\t}\n\tif false {\n\t\treturn SSH{}, fmt.Errorf("),
 ]
 
-TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS), (POLICY, "./internal/policy/", POLICY_MUTANTS)]
+GATEWAY = pathlib.Path("internal/adapters/sshgateway/sshgateway.go")
+GATEWAY_MUTANTS = [
+    ("a key listed with options logs in, its limits not kept",
+     "if len(options) == 0 && string(listed.Marshal()) == offered {", "if len(options) >= 0 && string(listed.Marshal()) == offered {"),
+    ("any key listed or not logs in",
+     "if len(options) == 0 && string(listed.Marshal()) == offered {", "if len(options) == 0 && listed != nil && offered != \"\" {"),
+    ("the sandbox may open the client's agent",
+     "return kind == \"forwarded-tcpip\" || kind == \"forwarded-streamlocal@openssh.com\"", "return true"),
+    ("the client may open any channel",
+     "return kind == \"session\" || kind == \"direct-tcpip\" || kind == \"direct-streamlocal@openssh.com\"", "return true"),
+    ("the sandbox's host keys reach the client",
+     "\tcase from == fromSandbox && global:\n\t\t// Its host keys (hostkeys-00@openssh.com) would be taken for the gateway's.\n\t\treturn false\n", ""),
+    ("the client's agent is forwarded into the sandbox",
+     "return kind != \"auth-agent-req@openssh.com\" && kind != \"x11-req\"", "return kind != \"x11-req\""),
+    ("the client's display is forwarded into the sandbox",
+     "return kind != \"auth-agent-req@openssh.com\" && kind != \"x11-req\"", "return kind != \"auth-agent-req@openssh.com\""),
+    ("a login outlives the gateway that was told to stop",
+     "\tdefer context.AfterFunc(ctx, func() { _ = conn.Close() })() // told to stop: so is every login\n", ""),
+    ("logins in progress may fill every place",
+     "if l.all >= handshakes || l.from[host] >= handshakesBy {", "if l.from[host] >= handshakesBy {"),
+    ("one address may fill every place for logins in progress",
+     "if l.all >= handshakes || l.from[host] >= handshakesBy {", "if l.all >= handshakes {"),
+    ("every IPv6 address of one host counts apart",
+     "\treturn ip.Mask(net.CIDRMask(64, 128)).String()", "\treturn host"),
+    ("a place for a login in progress is never given back",
+     "\tl.all--\n", ""),
+    ("a channel ends before what was printed reaches the client",
+     "\t<-copied\n\t_ = to.Close()", "\t_ = to.Close()"),
+    ("a channel's input ends before what it printed on stderr reaches the client",
+     "\t\tstreams.Wait()\n", ""),
+    ("a refused channel request is passed on",
+     "\t\tif allowedRequest(from, false, r.Type) {", "\t\tif true {"),
+    ("a refused global request is passed on",
+     "\t\tif allowedRequest(from, true, r.Type) {", "\t\tif true {"),
+    ("a refused channel is passed on",
+     "\t\tif !allowedChannel(from, asked.ChannelType()) {", "\t\tif false {"),
+]
+
+TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS), (POLICY, "./internal/policy/", POLICY_MUTANTS),
+           (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS)]
 
 
 def main() -> int:
+    # Stopped mid-run, it still puts back the file it changed: a mutant left behind ships.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     total = survived = 0
     for path, package, mutants in TARGETS:
         total += len(mutants)

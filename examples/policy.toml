@@ -22,4 +22,5 @@ env = { LANG = "C.UTF-8" }
 # [images.dev.ssh]     # sshd in the sandbox, for `ssh` through `kekkai mcp connect`
 # program = "ssh-server"
 # port = 2222
+# user = "agent"       # the image's account a login gets
 # authorized_keys = "~/.ssh/authorized_keys"

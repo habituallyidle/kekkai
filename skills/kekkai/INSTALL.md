@@ -21,7 +21,7 @@ Skip every step the survey found done, and every question only a skipped step ne
 3. **Memory for all sandboxes together.** Recommended half the host's memory, and 2048 MiB for the largest one.
 4. **The image.** Recommended `dev`: Debian with git, curl, Python and Node (below), 4096 MiB of disk.
 5. **What sandboxes may reach.** Recommended `github.com`, `*.github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`. Anything else is refused.
-6. **Which agents use it.** Recommended: this agent, through `kekkai mcp` and the skill. Ssh into sandboxes, for Rex or T3 Code: recommended off; on only if the person uses one.
+6. **Which agents use it.** Recommended: this agent, through `kekkai mcp` and the skill. Ssh into sandboxes, for Rex or T3 Code: recommended off; on only if the person uses one. Then which way: recommended `ssh-config`, a `Host kk-*` block on their machine, which opens no port; or the gateway, a service on the host's port 2222 that every device reaches with nothing set up, for someone on several machines.
 
 Then show the plan as a short list of what will be installed and changed where, and go on when the person agrees.
 
@@ -71,9 +71,9 @@ kekkai -dir DIR destroy probe
 1. **Policy.** Write `~/.config/kekkai/policy.toml` from `examples/policy.toml`, with the image, sizes and hosts of the plan, and no secrets. A secret is added later by name in the policy, its value an environment variable of the `kekkai mcp` process.
 2. **MCP.** Register a stdio MCP server named `kekkai` in the harness's configuration, the harness's own way (its CLI, or its config file). Its command: `KEKKAI -dir DIR mcp -policy POLICY`, every path absolute. With a remote host: `ssh HOST KEKKAI -dir DIR mcp -policy POLICY`, KEKKAI the full path there, since ssh's own `PATH` may leave out `~/.local/bin`. A harness that takes only MCP over HTTP: `kekkai mcp -listen` with `$KEKKAI_MCP_TOKEN` (the README), as a service of the host.
 3. **Skill.** The folder `skills/kekkai` (`SKILL.md`, `INSTALL.md`) where the harness reads skills, as a folder `kekkai`. A harness without skills: the folder anywhere stable, and one line in the instructions file it reads (`AGENTS.md`, or its own): "Before using the kekkai tools, read PATH/SKILL.md."
-4. **Ssh**, when on: add `[images.dev.ssh]` to the policy (`program = "ssh-server"`, `port = 2222`, `authorized_keys = "~/.ssh/authorized_keys"`), and on the person's machine the `Host kk-*` block of the README, with HOST, DIR and the policy's path filled in, through an `Include` at the top of `~/.ssh/config`.
+4. **Ssh**, when on: the image needs `openssh-server` and `ssh-server` (step 5); an existing image without `/usr/local/bin/ssh-server` is built again, under its own name, and the sandboxes made from it are made again. Add `[images.dev.ssh]` to the policy (`program = "ssh-server"`, `port = 2222`, `user = "agent"`, `authorized_keys = "~/.ssh/authorized_keys"`, which must list the person's key). For `ssh-config`: write the output of `KEKKAI -dir DIR mcp -policy POLICY ssh-config HOST` (run where Kekkai is; HOST is how the person's machine reaches it with `ssh`) to `~/.ssh/kekkai.config` on their machine, and `Include ~/.ssh/kekkai.config` as the first line of `~/.ssh/config`. For the gateway: a `systemctl --user` service running `KEKKAI -dir DIR mcp -policy POLICY -ssh :2222`, with `loginctl enable-linger` so it runs with no one logged in.
 
-Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hello", command: "uname -a")`, then `destroy(name: "hello")` all succeed. With ssh on, `ssh kk-hello true` succeeds too, before the destroy.
+Done when, through the MCP tools, `create(name: "hello")`, then `run(name: "hello", command: "uname -a")`, then `destroy(name: "hello")` all succeed. With ssh on, `ssh kk-hello true` (gateway: `ssh -p 2222 hello@HOST true`) succeeds too, before the destroy.
 
 ## 7. Report
 

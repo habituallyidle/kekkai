@@ -26,15 +26,15 @@ import (
 	"github.com/habituallyidle/kekkai/internal/core"
 )
 
-var bin, guestBin string
+var bin, guestBin, sshdBin string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "kekkai-bin")
 	if err != nil {
 		panic(err)
 	}
-	bin, guestBin = filepath.Join(dir, "kekkai"), filepath.Join(dir, "kekkai-guest")
-	for path, pkg := range map[string]string{bin: "../cmd/kekkai", guestBin: "../cmd/kekkai-guest"} {
+	bin, guestBin, sshdBin = filepath.Join(dir, "kekkai"), filepath.Join(dir, "kekkai-guest"), filepath.Join(dir, "sshd")
+	for path, pkg := range map[string]string{bin: "../cmd/kekkai", guestBin: "../cmd/kekkai-guest", sshdBin: "./sshd"} {
 		if out, err := exec.Command("go", "build", "-o", path, pkg).CombinedOutput(); err != nil {
 			panic(string(out))
 		}

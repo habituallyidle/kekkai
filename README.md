@@ -3,6 +3,32 @@
 
 Firecracker microVM sandboxes for AI agents: create, start, exec, move files, sleep, destroy. No daemon; every command prints JSON.
 
+```mermaid
+flowchart LR
+  subgraph you[Your machines]
+    H["Claude Code, Codex,<br>any MCP harness"]
+    R["Rex, T3 Code, ssh"]
+  end
+  subgraph host[Linux host with KVM]
+    M["kekkai mcp<br>policy.toml"]
+    G["ssh gateway<br>mcp -ssh"]
+    K["kekkai"]
+    E["egress proxy"]
+    subgraph vm[One Firecracker microVM per sandbox]
+      A["kekkai-guest"]
+      S["sshd"]
+    end
+  end
+  H -- "MCP: stdio, over ssh, or HTTP" --> M
+  R -- "ssh NAME@HOST" --> G
+  R -. "ssh kk-NAME (ssh-config)" .-> M
+  M --> K
+  G --> K
+  K -- vsock --> A
+  A --> S
+  vm -- "http(s), allowed hosts only" --> E --> W(("internet"))
+```
+
 ## Install
 
 Ask your agent: *install kekkai: https://raw.githubusercontent.com/habituallyidle/kekkai/main/skills/kekkai/INSTALL.md*. It asks a few questions, then does the rest. By hand:
@@ -48,25 +74,38 @@ Skill for the agent: `skills/kekkai`, where your harness reads skills, or named 
 
 ## SSH, Rex, T3 Code
 
-A sandbox whose image has `[images.NAME.ssh]` is an ssh host (put `examples/ssh-server` in the image). In `~/.ssh/config`:
+An image with `openssh-server` and `examples/ssh-server` in it, and this in the policy, makes its sandboxes ssh hosts for the keys of `authorized_keys`:
 
-```
-Host kk-*
-  # the image's user
-  User agent
-  ProxyCommand ssh HOST kekkai -dir DIR mcp -policy FILE connect $(echo %n | cut -d- -f2-)
-  StrictHostKeyChecking no
-  UserKnownHostsFile /dev/null
+```toml
+[images.dev.ssh]
+program = "ssh-server"
+port = 2222          # inside the sandbox
+user = "agent"       # the image's account
+authorized_keys = "~/.ssh/authorized_keys"
 ```
 
-`connect` starts a stopped or sleeping sandbox; the host key that matters is HOST's. Then:
+A stopped or sleeping sandbox is started for the login. Two ways in:
+
+**Gateway** (optional): one port on the host, no client setup. The login name is the sandbox.
 
 ```sh
+kekkai -dir DIR mcp -policy FILE -ssh :2222   # add -listen ADDR to serve MCP from the same process
+ssh -p 2222 NAME@HOST
+rex hosts add NAME ssh://NAME@HOST:2222
+```
+
+Run it as a service of the host. Its host key is `DIR/ssh/host`. Your key must be a plain line (no options). Agent and X11 forwarding are refused. Sandboxes made before v0.5.0 must be made again to be reached through it.
+
+**ssh-config**: no open port, one block per client (OpenSSH 9.6+).
+
+```sh
+ssh HOST kekkai -dir DIR mcp -policy FILE ssh-config HOST > ~/.ssh/kekkai.config
+# first line of ~/.ssh/config: Include ~/.ssh/kekkai.config
 ssh kk-NAME
 rex hosts add kk-NAME ssh://kk-NAME
 ```
 
-T3 Code: Settings → Environments → Add environment → SSH → `kk-NAME`.
+T3 Code: Settings → Environments → Add environment → SSH, with either host.
 
 ## Develop
 

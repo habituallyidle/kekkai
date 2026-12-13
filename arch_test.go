@@ -39,7 +39,7 @@ func allowed(pkg, imp string) bool {
 		return !internal
 	case pkg == "internal/guest":
 		return !internal || target == "internal/core"
-	case pkg == "internal/adapters/mcpserver": // inbound too, driven through an interface of its own
+	case pkg == "internal/adapters/mcpserver", pkg == "internal/adapters/sshgateway": // inbound too, each driven through an interface of its own
 		return !internal || target == "internal/core"
 	case pkg == "internal/adapters/httpapi": // the inbound adapter drives the application
 		return !internal || target == "internal/core" || target == "internal/app"

@@ -19,6 +19,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/habituallyidle/kekkai/internal/adapters/guestrpc"
 	"github.com/habituallyidle/kekkai/internal/adapters/httpapi"
@@ -38,9 +39,14 @@ const (
 //
 //	kekkai mcp -policy FILE                         MCP on standard input and output
 //	kekkai mcp -policy FILE -listen ADDR [-path P]  MCP over HTTP, for callers with $KEKKAI_MCP_TOKEN
+//	kekkai mcp -policy FILE -ssh ADDR               an ssh gateway: ssh -p PORT NAME@HOST is the sandbox NAME;
+//	                                                with -listen too, both
 //	kekkai mcp -policy FILE call TOOL               one tool; its arguments, a JSON object, on standard input
-//	kekkai mcp -policy FILE connect NAME            the sandbox's ssh server on standard input and output,
-//	                                                the sandbox started first (ssh's ProxyCommand)
+//	kekkai mcp -policy FILE connect [-alias] NAME   the sandbox's ssh server on standard input and output,
+//	                                                the sandbox started first (ssh's ProxyCommand); with
+//	                                                -alias, NAME is the ssh alias kk-NAME
+//	kekkai mcp -policy FILE ssh-config DEST         the ssh_config block that makes kk-NAME the sandbox NAME
+//	                                                for a machine that reaches this one as `ssh DEST`
 //
 // The secrets a policy offers are this process's environment variables of the same names.
 func mcpCommand(e env, args []string) (any, error) {
@@ -49,7 +55,9 @@ func mcpCommand(e env, args []string) (any, error) {
 	file := flags.String("policy", "", "")
 	listen := flags.String("listen", "", "")
 	path := flags.String("path", "/mcp", "")
-	usage := fmt.Errorf("%w: mcp -policy FILE [-listen ADDR [-path PATH]] | mcp -policy FILE call TOOL | mcp -policy FILE connect NAME", core.ErrInvalid)
+	sshAddr := flags.String("ssh", "", "")
+	usage := fmt.Errorf("%w: mcp -policy FILE [-listen ADDR [-path PATH]] [-ssh ADDR] | mcp -policy FILE call TOOL | "+
+		"mcp -policy FILE connect [-alias] NAME | mcp -policy FILE ssh-config DEST", core.ErrInvalid)
 	if err := flags.Parse(args); err != nil || *file == "" {
 		return nil, usage
 	}
@@ -66,8 +74,17 @@ func mcpCommand(e env, args []string) (any, error) {
 			return nil, err
 		}
 		return mcpserver.Call(context.Background(), a, rest[1], arguments)
-	case len(rest) == 2 && rest[0] == "connect":
-		code, err := a.Connect(rest[1])
+	case len(rest) == 2 && rest[0] == "ssh-config":
+		return sshConfig(e, p, *file, rest[1])
+	case (len(rest) == 2 || len(rest) == 3 && rest[1] == "-alias") && rest[0] == "connect":
+		name := rest[len(rest)-1]
+		if len(rest) == 3 {
+			var alias bool
+			if name, alias = strings.CutPrefix(name, sshAlias); !alias {
+				name = "" // kk-NAME only: anything else names no sandbox
+			}
+		}
+		code, err := a.Connect(name)
 		if err != nil { // the output is the connection: no answer goes there
 			fmt.Fprintf(os.Stderr, "kekkai mcp connect: %v\n", err)
 			return exit(1), nil
@@ -78,6 +95,25 @@ func mcpCommand(e env, args []string) (any, error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	var serving chan error // the gateway's end, when there is one
+	if *sshAddr != "" {
+		gateway, listener, err := a.gateway(*sshAddr)
+		if err != nil {
+			return nil, err
+		}
+		serving = make(chan error, 1)
+		go func() {
+			err := gateway.Serve(ctx, listener)
+			stop() // a gateway that failed takes the HTTP server with it
+			serving <- err
+		}()
+		if *listen == "" {
+			if err := <-serving; err != nil {
+				return nil, err
+			}
+			return exit(0), nil
+		}
+	}
 	server := mcpserver.New(a, p.Instructions)
 	if *listen == "" {
 		if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
@@ -101,6 +137,11 @@ func mcpCommand(e env, args []string) (any, error) {
 		return nil, err
 	}
 	<-stopped
+	if serving != nil {
+		if err := <-serving; err != nil { // it failed, and took the HTTP server with it
+			return nil, err
+		}
+	}
 	return exit(0), nil
 }
 
@@ -160,12 +201,17 @@ func (a agents) List(context.Context) (any, error) {
 	return views, nil
 }
 
-// authorizedKeys is the host's file of keys an image's ssh server lets in.
-func (a agents) authorizedKeys(image string) (string, error) {
+// server is an image's ssh server, the default image's for ""; nil: none.
+func (a agents) server(image string) *policy.SSH {
 	if image == "" {
 		image = a.policy.DefaultImage
 	}
-	ssh := a.policy.Images[image].SSH
+	return a.policy.Images[image].SSH
+}
+
+// authorizedKeys is the host's file of keys an image's ssh server lets in.
+func (a agents) authorizedKeys(image string) (string, error) {
+	ssh := a.server(image)
 	if ssh == nil || ssh.AuthorizedKeys == "" {
 		return "", nil
 	}
@@ -205,6 +251,16 @@ func (a agents) Create(_ context.Context, in mcpserver.Create) (any, error) {
 	keys, err := a.authorizedKeys(in.Image)
 	if err != nil {
 		return nil, err
+	}
+	if a.server(in.Image) != nil { // and the gateway's, so that it reaches every sandbox with a server
+		gateway, err := gatewayKey(a.e.dir, "client")
+		if err != nil {
+			return nil, err
+		}
+		if keys != "" {
+			keys = strings.TrimRight(keys, "\n") + "\n"
+		}
+		keys += string(ssh.MarshalAuthorizedKey(gateway.PublicKey()))
 	}
 	held := func(secret string) bool { return os.Getenv(secret) != "" }
 	var given []string
@@ -441,14 +497,9 @@ func (a agents) SessionSend(ctx context.Context, name, text string) (any, error)
 // Connect joins this process's input and output to the sandbox's ssh server, starting a
 // sandbox that is stopped or asleep first.
 func (a agents) Connect(name string) (any, error) {
-	id, view, err := a.view(name)
+	conn, _, err := a.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	ssh := a.policy.Images[view.Spec.Image].SSH
-	if ssh == nil {
-		return nil, fmt.Errorf("%w: this sandbox's image has no ssh server", policy.ErrRefused)
-	}
-	// One made before its image had a server never listens, and the wait ends saying so.
-	return connect(a.e, id, []string{"-start", "-wait", "60s", strconv.Itoa(ssh.Port)})
+	return pipe(conn)
 }

@@ -3,6 +3,8 @@ package test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,18 +17,23 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/crypto/ssh"
 )
 
 // agentHost is a host with a policy for `kekkai mcp`: two sandboxes at most, an image whose
-// session program keeps its prompt and what is typed in a file, and an ssh server stand-in.
+// session program keeps its prompt and what is typed in a file, and an ssh server stand-in, and
+// an image "shell" whose ssh server is one.
 type agentHost struct {
 	host
-	policy string
-	port   int
+	policy    string
+	port      int
+	keys      string // the file of keys the ssh servers let in
+	shellPort int
 }
 
 func newAgentHost(t *testing.T) agentHost {
@@ -63,9 +70,7 @@ while True:
 	if err := os.WriteFile(keys, []byte("ssh-ed25519 AAAA someone\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	probe, _ := net.Listen("tcp", "127.0.0.1:0")
-	port := probe.Addr().(*net.TCPAddr).Port // the local driver's sandboxes share this machine's ports
-	_ = probe.Close()
+	port, shellPort := freePort(), freePort() // the local driver's sandboxes share this machine's ports
 	policy := filepath.Join(h.dir, "policy.toml")
 	text := fmt.Sprintf(`prefix = "cc-"
 max_sandboxes = 2
@@ -86,12 +91,35 @@ env = { HOME = %q }
 [images.agent.ssh]
 program = %q
 port = %d
+user = "agent"
 authorized_keys = %q
-`, session, filepath.Join(h.dir, "home"), server, port, keys)
+
+[images.shell]
+about = "a machine with an ssh server"
+mem_mib = 256
+max_mem_mib = 512
+vcpus = 1
+max_vcpus = 1
+
+[images.shell.ssh]
+program = %q
+port = %d
+user = "agent"
+authorized_keys = %q
+`, session, filepath.Join(h.dir, "home"), server, port, keys, sshdBin, shellPort, keys)
 	if err := os.WriteFile(policy, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return agentHost{h, policy, port}
+	return agentHost{h, policy, port, keys, shellPort}
+}
+
+func freePort() int {
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = probe.Close() }()
+	return probe.Addr().(*net.TCPAddr).Port
 }
 
 // mcpEnv is the environment of `kekkai mcp`: where the secrets it offers are.
@@ -253,9 +281,21 @@ func TestMCPConnectStartsTheSandboxAndJoinsItsServer(t *testing.T) {
 	}
 	h := newAgentHost(t)
 	h.ok("create", map[string]any{"name": "door"})
-	// The ssh server was given the host's keys and its port.
-	if ran := h.ok("run", map[string]any{"name": "door", "command": `echo "$SSH_PORT $SSH_AUTHORIZED_KEYS"`}); field(ran, "stdout") != fmt.Sprintf("%d ssh-ed25519 AAAA someone\n\n", h.port) {
+	// The ssh server was given its port, the host's keys, and the ssh gateway's key, made for it.
+	gatewayKey, err := os.ReadFile(filepath.Join(h.dir, "ssh", "client"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.ParsePrivateKey(gatewayKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%d ssh-ed25519 AAAA someone\n%s\n", h.port, ssh.MarshalAuthorizedKey(signer.PublicKey()))
+	if ran := h.ok("run", map[string]any{"name": "door", "command": `echo "$SSH_PORT $SSH_AUTHORIZED_KEYS"`}); field(ran, "stdout") != want {
 		t.Fatalf("its environment: %q", field(ran, "stdout"))
+	}
+	if info, err := os.Stat(filepath.Join(h.dir, "ssh", "client")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the gateway's key: %v %v", info.Mode(), err)
 	}
 	h.ok("stop", map[string]any{"name": "door"})
 	if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", h.port)); err == nil { // what answers next is the new boot's
@@ -263,7 +303,7 @@ func TestMCPConnectStartsTheSandboxAndJoinsItsServer(t *testing.T) {
 		t.Fatal("the stopped sandbox's server still listens")
 	}
 	connect := func(name, input string) (string, string, error) {
-		cmd := exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "connect", name)
+		cmd := exec.Command(bin, append([]string{"-dir", h.dir, "mcp", "-policy", h.policy, "connect"}, strings.Fields(name)...)...)
 		cmd.Stdin = strings.NewReader(input)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -272,6 +312,13 @@ func TestMCPConnectStartsTheSandboxAndJoinsItsServer(t *testing.T) {
 	}
 	if out, stderr, err := connect("door", "hello\n"); err != nil || out != "SSH-2.0-stand-in\r\ngot hello\n" {
 		t.Fatalf("through: %v %q %q", err, out, stderr)
+	}
+	// As ssh-config's ProxyCommand calls it: by the alias.
+	if out, stderr, err := connect("-alias kk-door", "again\n"); err != nil || out != "SSH-2.0-stand-in\r\ngot again\n" {
+		t.Fatalf("by the alias: %v %q %q", err, out, stderr)
+	}
+	if out, stderr, err := connect("-alias door", ""); err == nil || out != "" || !strings.Contains(stderr, "a name is") {
+		t.Fatalf("an alias that is not one: %v %q %q", err, out, stderr)
 	}
 	if h.phase("cc-door") != "running" {
 		t.Fatal("it was not started for the connection")
@@ -386,3 +433,134 @@ func TestMCPAPolicyWithAMistakeIsNotServed(t *testing.T) {
 		}
 	}
 }
+
+// The ssh gateway: a login named for a sandbox, with a key its image's file lists, is a login
+// to the sandbox's own ssh server, which is started for it; anything else is not let in.
+func TestMCPSSHGatewayLogsInToTheSandboxNamed(t *testing.T) {
+	h := newAgentHost(t)
+	_, private, _ := ed25519.GenerateKey(rand.Reader)
+	key, _ := ssh.NewSignerFromKey(private)
+	file, _ := os.OpenFile(h.keys, os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = file.Write(ssh.MarshalAuthorizedKey(key.PublicKey()))
+	_ = file.Close()
+
+	h.ok("create", map[string]any{"name": "gate", "image": "shell"})
+	h.ok("stop", map[string]any{"name": "gate"})
+	// The gateway and MCP over HTTP, from one process.
+	addr, web := fmt.Sprintf("127.0.0.1:%d", freePort()), fmt.Sprintf("127.0.0.1:%d", freePort())
+	gateway := exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "-ssh", addr, "-listen", web)
+	var log lockedBuffer // written by the process while the test reads it
+	gateway.Stderr, gateway.Env = &log, append(slices.Clone(mcpEnv), "KEKKAI_MCP_TOKEN="+strings.Repeat("t", 32))
+	if err := gateway.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- gateway.Wait() }()
+	defer func() { _ = gateway.Process.Kill() }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if c, err := net.Dial("tcp", addr); err == nil {
+			_ = c.Close()
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the gateway does not listen: %s", log.String())
+		}
+	}
+	login := func(name string, key ssh.Signer) (string, error) {
+		client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: name, Auth: []ssh.AuthMethod{ssh.PublicKeys(key)},
+			HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second})
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = client.Close() }()
+		session, err := client.NewSession()
+		if err != nil {
+			return "", err
+		}
+		session.Stdin = strings.NewReader("through\n")
+		out, err := session.Output("cat; echo $SSH_PORT")
+		return string(out), err
+	}
+	if out, err := login("gate", key); err != nil || out != fmt.Sprintf("through\n%d\n", h.shellPort) {
+		t.Fatalf("login: %v %q\n%s", err, out, log.String())
+	}
+	if h.phase("cc-gate") != "running" {
+		t.Fatal("it was not started for the login")
+	}
+	if answer, err := http.Get("http://" + web + "/mcp"); err != nil || answer.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("MCP over HTTP beside the gateway: %v %v", answer, err)
+	}
+	if !strings.Contains(log.String(), "logged in to gate") {
+		t.Fatalf("the log does not say who came in: %q", log.String())
+	}
+	// Only the sandbox named, by its caller's name, with a key its file lists.
+	_, stranger, _ := ed25519.GenerateKey(rand.Reader)
+	strangerKey, _ := ssh.NewSignerFromKey(stranger)
+	for why, attempt := range map[string]struct {
+		name string
+		key  ssh.Signer
+	}{"a key not listed": {"gate", strangerKey}, "Kekkai's id": {"cc-gate", key}, "no such sandbox": {"none", key}, "not a name": {"../gate", key}} {
+		if _, err := login(attempt.name, attempt.key); err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
+			t.Errorf("%s: %v", why, err)
+		}
+	}
+	// One stays logged in, at a program that does not end, when the gateway is told to stop.
+	open, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "gate", Auth: []ssh.AuthMethod{ssh.PublicKeys(key)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Close() }()
+	waiting, err := open.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := waiting.Start("sleep 60"); err != nil {
+		t.Fatal(err)
+	}
+	// A key taken out of the file is out at once.
+	if err := os.WriteFile(h.keys, []byte("ssh-ed25519 AAAA someone\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := login("gate", key); err == nil {
+		t.Fatal("a key no longer listed logged in")
+	}
+	_ = gateway.Process.Signal(syscall.SIGTERM)
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("told to stop: %v\n%s", err, log.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gateway did not stop: it waits for its logins")
+	}
+	if err := open.Wait(); err == nil {
+		t.Fatal("the login outlived the gateway")
+	}
+}
+
+// ssh-config is the block that makes ssh kk-NAME a sandbox, through this host.
+func TestMCPSSHConfig(t *testing.T) {
+	h := newAgentHost(t)
+	out, err := exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "ssh-config", "ssh://me@nas:2222").Output()
+	text := string(out)
+	for _, words := range []string{"Host kk-*\n", "  User agent\n", "  ForwardAgent no\n", "  ForwardX11 no\n", "ProxyCommand ssh ssh://me@nas:2222 " + bin + " -dir " + h.dir + " mcp -policy " + h.policy + " connect -alias %n\n"} {
+		if err != nil || !strings.Contains(text, words) {
+			t.Fatalf("%v: no %q in\n%s", err, words, text)
+		}
+	}
+	if out, err := exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "ssh-config", "nas;rm").Output(); err == nil || !strings.Contains(string(out), "DEST is") {
+		t.Fatalf("a destination a shell would read as two: %v %s", err, out)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+func (b *lockedBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.buf.String() }

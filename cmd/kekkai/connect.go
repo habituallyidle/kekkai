@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strconv"
 	"time"
@@ -32,7 +33,28 @@ func connect(e env, id core.ID, args []string) (any, error) {
 	if err != nil || port < 1 || port > 65535 {
 		return nil, fmt.Errorf("%w: port must be 1..65535", core.ErrInvalid)
 	}
-	if *start {
+	stream, err := reach(e, id, *start, *wait, port)
+	if err != nil {
+		return nil, err
+	}
+	return pipe(stream)
+}
+
+// pipe joins this command's input and output to conn until the other end closes it.
+func pipe(conn net.Conn) (any, error) {
+	defer func() { _ = conn.Close() }()
+	// Input that ends is not the end of the connection: the program inside ends it.
+	go func() { _, _ = io.Copy(conn, os.Stdin) }()
+	if _, err := io.Copy(os.Stdout, conn); err != nil {
+		return nil, err
+	}
+	return exit(0), nil
+}
+
+// reach is a connection to a TCP port on a sandbox's loopback interface, the sandbox started
+// first if start says so, and a port nothing listens on yet tried again for the time wait.
+func reach(e env, id core.ID, start bool, wait time.Duration, port int) (net.Conn, error) {
+	if start {
 		if err := e.locked(func(svc *app.Service) error { _, err := svc.Start(context.Background(), id); return err }); err != nil {
 			return nil, err
 		}
@@ -46,7 +68,7 @@ func connect(e env, id core.ID, args []string) (any, error) {
 	} else if view.Phase != "running" {
 		return nil, core.ErrNotReady
 	}
-	guests, until := guestrpc.New(e.host.Dial), time.Now().Add(*wait)
+	guests, until := guestrpc.New(e.host.Dial), time.Now().Add(wait)
 	stream, err := guests.Forward(context.Background(), id, port)
 	for errors.Is(err, core.ErrRefused) && time.Now().Before(until) {
 		time.Sleep(200 * time.Millisecond)
@@ -55,11 +77,5 @@ func connect(e env, id core.ID, args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = stream.Close() }()
-	// Input that ends is not the end of the connection: the program inside ends it.
-	go func() { _, _ = io.Copy(stream, os.Stdin) }()
-	if _, err := io.Copy(os.Stdout, stream); err != nil {
-		return nil, err
-	}
-	return exit(0), nil
+	return stream, nil
 }

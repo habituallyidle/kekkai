@@ -23,11 +23,13 @@ func (refusal) Error() string        { return "refused" }
 func (refusal) Is(target error) bool { return target == core.ErrInvalid }
 
 // SSH is an image's ssh server: a program of the image that the sandbox runs (its workload),
-// listening on Port of the sandbox's loopback, which `kekkai mcp connect` reaches. The sandbox
-// gets SSH_PORT, and SSH_AUTHORIZED_KEYS from the host's file AuthorizedKeys.
+// listening on Port of the sandbox's loopback, which `kekkai mcp connect` and the ssh gateway
+// reach. The sandbox gets SSH_PORT, and SSH_AUTHORIZED_KEYS from the host's file AuthorizedKeys.
+// User is the account a login gets.
 type SSH struct {
 	Program        string `toml:"program"`
 	Port           int    `toml:"port"`
+	User           string `toml:"user"`
 	AuthorizedKeys string `toml:"authorized_keys"`
 }
 
@@ -79,6 +81,8 @@ func (p Policy) Check() error {
 			return fmt.Errorf("images.%s: vcpus must be 1..max_vcpus", name)
 		case image.SSH != nil && (image.SSH.Program == "" || image.SSH.Port < 1 || image.SSH.Port > 65535):
 			return fmt.Errorf("images.%s.ssh: program and a port 1..65535 are needed", name)
+		case image.SSH != nil && (!account(image.SSH.User) || image.SSH.User[0] == '-'):
+			return fmt.Errorf("images.%s.ssh: user must be the image's account, such as 'agent'", name)
 		}
 		if _, err := core.NormalizeEgress(image.Egress); err != nil {
 			return fmt.Errorf("images.%s: egress: %w", name, err)
@@ -107,6 +111,16 @@ func (p Policy) ID(name string) (core.ID, error) {
 func (p Policy) Name(id core.ID) (string, bool) {
 	name, ours := strings.CutPrefix(string(id), p.Prefix)
 	return name, ours
+}
+
+// Login is the ssh server a login reaches in a sandbox made with image: the one its image has
+// now. A sandbox whose image has none, or is no longer offered, has no way in.
+func (p Policy) Login(image string) (SSH, error) {
+	server := p.Images[image].SSH
+	if server == nil {
+		return SSH{}, fmt.Errorf("%w: this sandbox's image has no ssh server", ErrRefused)
+	}
+	return *server, nil
 }
 
 // Request is what a caller asks for. Nil is "the image's own".
@@ -233,6 +247,13 @@ func lowerDigits(s string, least, most int) bool {
 		}
 	}
 	return true
+}
+
+// account is whether s can be a Unix account's name: 1 to 32 of a-z, 0-9, '_' and '-'.
+func account(s string) bool {
+	return len(s) >= 1 && len(s) <= 32 && !strings.ContainsFunc(s, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-'
+	})
 }
 
 func contains[T comparable](list []T, item T) bool {

@@ -150,7 +150,7 @@ type stream struct {
 func (s *stream) Read(p []byte) (int, error) { return s.reader.Read(p) }
 
 // Forward asks the agent to connect the stream to a port on the sandbox's loopback interface.
-func (c *Client) Forward(ctx context.Context, id core.ID, port int) (io.ReadWriteCloser, error) {
+func (c *Client) Forward(ctx context.Context, id core.ID, port int) (net.Conn, error) {
 	conn, err := c.dial(ctx, id)
 	if err != nil {
 		return nil, err
