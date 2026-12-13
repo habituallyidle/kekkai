@@ -217,16 +217,20 @@ func TestALoginReachesTheSandboxesServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = client.Close() }()
-	session, err := client.NewSession()
-	if err != nil {
-		t.Fatal(err, w.log.String())
-	}
-	var stdout, stderr bytes.Buffer
-	session.Stdout, session.Stderr = &stdout, &stderr
-	err = session.Run("echo hello")
-	var exit *ssh.ExitError
-	if !errors.As(err, &exit) || exit.ExitStatus() != 7 || stdout.String() != "hello\n" || stderr.String() != "to stderr\n" {
-		t.Fatalf("run: %v %q %q", err, stdout.String(), stderr.String())
+	// The stand-in answers and ends at once, the closest a program can follow its answer with
+	// its end: many times over, since what goes wrong there needs the timing to line up.
+	for range 200 {
+		session, err := client.NewSession()
+		if err != nil {
+			t.Fatal(err, w.log.String())
+		}
+		var stdout, stderr bytes.Buffer
+		session.Stdout, session.Stderr = &stdout, &stderr
+		err = session.Run("echo hello")
+		var exit *ssh.ExitError
+		if !errors.As(err, &exit) || exit.ExitStatus() != 7 || stdout.String() != "hello\n" || stderr.String() != "to stderr\n" {
+			t.Fatalf("run: %v %q %q", err, stdout.String(), stderr.String())
+		}
 	}
 	// A port forward goes through, to what the sandbox's server reaches.
 	conn, err := client.Dial("tcp", "127.0.0.1:8080")
@@ -540,7 +544,7 @@ func TestOutputArrivesBeforeTheChannelEnds(t *testing.T) {
 		close(requests) // the sandbox closed the channel
 		var done sync.WaitGroup
 		done.Add(1)
-		go pass(to, src, requests, fromSandbox, &done)
+		go pass(to, src, requests, fromSandbox, &done, &sync.Mutex{}, &sync.Mutex{})
 		select {
 		case <-to.noted: // told something before the output was even read
 		case <-time.After(100 * time.Millisecond):

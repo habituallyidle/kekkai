@@ -283,13 +283,17 @@ func join(here, there ssh.Channel, hereReqs, thereReqs <-chan *ssh.Request, from
 		other = fromClient
 	}
 	var done sync.WaitGroup
+	var hereReplying, thereReplying sync.Mutex
 	done.Add(2)
-	go pass(there, here, hereReqs, from, &done)
-	go pass(here, there, thereReqs, other, &done)
+	go pass(there, here, hereReqs, from, &done, &hereReplying, &thereReplying)
+	go pass(here, there, thereReqs, other, &done, &thereReplying, &hereReplying)
 	done.Wait()
 }
 
-func pass(to, src ssh.Channel, requests <-chan *ssh.Request, from side, done *sync.WaitGroup) {
+// srcReplying is held while a request of src waits for its answer from to; toReplying, the same
+// of to's. Closing to waits for it: a program that answers and ends at once has its answer
+// passed on before the channel is closed.
+func pass(to, src ssh.Channel, requests <-chan *ssh.Request, from side, done *sync.WaitGroup, srcReplying, toReplying *sync.Mutex) {
 	defer done.Done()
 	copied := make(chan struct{})
 	go func() {
@@ -302,6 +306,7 @@ func pass(to, src ssh.Channel, requests <-chan *ssh.Request, from side, done *sy
 		close(copied)
 	}()
 	for r := range requests { // ends when src is closed
+		srcReplying.Lock()
 		ok := false
 		if allowedRequest(from, false, r.Type) {
 			ok, _ = to.SendRequest(r.Type, r.WantReply, r.Payload)
@@ -309,7 +314,10 @@ func pass(to, src ssh.Channel, requests <-chan *ssh.Request, from side, done *sy
 		if r.WantReply {
 			_ = r.Reply(ok, nil)
 		}
+		srcReplying.Unlock()
 	}
 	<-copied
+	toReplying.Lock()
 	_ = to.Close()
+	toReplying.Unlock()
 }
