@@ -22,10 +22,14 @@ lines = [f"Port {os.environ.get('SSH_PORT', '2222')}", "ListenAddress 127.0.0.1"
          "UsePAM no", "PidFile none", "PrintMotd no", "Subsystem sftp internal-sftp"]
 # What sshd sets itself, or what only this program needs.
 skip = {"HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "SHLVL", "_", "TERM", "SSH_AUTHORIZED_KEYS", "SSH_PORT"}
+# sshd keeps only the first SetEnv line it reads, so every variable goes on one: each quoted,
+# a value with no quote of its own.
+pairs = []
 for name, value in sorted(os.environ.items()):
-    # SetEnv takes one line, and a quoted value that has no quote of its own.
     if name not in skip and name.replace("_", "").isalnum() and not any(c in value for c in '"\n\r\\'):
-        lines.append(f'SetEnv {name}="{value}"')
+        pairs.append(f'{name}="{value}"')
+if pairs:
+    lines.append("SetEnv " + " ".join(pairs))
 with open(config, "w") as file:
     os.fchmod(file.fileno(), 0o600)
     file.write("\n".join(lines) + "\n")
