@@ -611,13 +611,20 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "close" { // a client's, as acp
+		if err := closeClient(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "kekkai close:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 6 && os.Args[1] == "jail" {
 		fmt.Fprintln(os.Stderr, "kekkai:", jail.Enter(os.Args[2], os.Args[3], os.Args[4], strings.Fields(os.Args[5]), os.Args[6:]))
 		os.Exit(1)
 	}
 	dir := flag.String("dir", os.Getenv("KEKKAI_DIR"), "data directory (default $KEKKAI_DIR)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: kekkai [-dir DIR] init|create|start|stop|sleep|destroy|get|list|log|exec|shell|connect|mcp|tick|volume [ID] [...]; kekkai acp [-image IMAGE] [-secret NAME]... MCP...")
+		fmt.Fprintln(os.Stderr, "usage: kekkai [-dir DIR] init|create|start|stop|sleep|destroy|get|list|log|exec|shell|connect|mcp|tick|volume [ID] [...]; kekkai acp [-image IMAGE] [-secret NAME]... MCP...; kekkai close MCP...")
 	}
 	flag.Parse()
 	out := json.NewEncoder(os.Stdout)

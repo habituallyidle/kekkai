@@ -99,3 +99,20 @@ func TestAProjectHasItsImagesSecretsAndThoseAskedFor(t *testing.T) {
 		refused(t, "may not be given", err)
 	}
 }
+
+// Closing a repository at a branch is closing it with every image: whichever agent worked on it.
+func TestAProjectIsClosedWithEveryImage(t *testing.T) {
+	p := example()
+	got, err := p.Projects("git@github.com:me/app.git", "fix/login")
+	if err != nil || len(got) != len(p.Images) {
+		t.Fatalf("Projects: %v %v", got, err)
+	}
+	for i, image := range sorted(p.Images) {
+		want, _ := p.Project("git@github.com:me/app.git", "fix/login", image, nil)
+		if got[i].Name != want.Name || got[i].Key != want.Key || got[i].Dir != want.Dir {
+			t.Errorf("Projects[%d] = %+v, want %+v", i, got[i], want)
+		}
+	}
+	_, err = p.Projects("http://github.com/me/app", "")
+	refused(t, "not a repository", err)
+}

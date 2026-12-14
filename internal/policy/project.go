@@ -120,3 +120,17 @@ func HTTPSRemote(remote string) string {
 	}
 	return remote
 }
+
+// Projects is a repository at a branch with each image of the policy, in the order of their
+// names: what close looks for, as it does not know which agent worked on it.
+func (p Policy) Projects(remote, branch string) ([]Project, error) {
+	var all []Project
+	for _, image := range sorted(p.Images) {
+		project, err := p.Project(remote, branch, image, nil)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, project)
+	}
+	return all, nil
+}

@@ -75,6 +75,41 @@ func (a agents) ACP(name string) (any, error) {
 // project folder is opened as Rex and agents over MCP open one (the tool open): the sandbox of its
 // repository at its branch, cloned from its git remote origin; the work comes back the way it
 // leaves any sandbox, pushed.
+// closeClient is `kekkai close MCP...`, run in a project's folder (T3 Code runs it when a thread
+// settles): the tool close for its repository at its branch, and a line for each sandbox closed.
+func closeClient(mcp []string) error {
+	if len(mcp) == 0 || strings.HasPrefix(mcp[0], "-") {
+		return fmt.Errorf("%w: close MCP...: MCP is the command that runs kekkai mcp, such as ssh HOST kekkai-mcp", core.ErrInvalid)
+	}
+	ctx := context.Background()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	remote, branch, err := project(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	answer, err := mcpCall(ctx, mcp, "close", map[string]any{"remote": remote, "branch": branch})
+	if err != nil {
+		return err
+	}
+	var closed []struct{ Name, Phase, Why string }
+	if err := json.Unmarshal(answer, &closed); err != nil {
+		return fmt.Errorf("kekkai mcp answered %s", answer)
+	}
+	if len(closed) == 0 {
+		fmt.Printf("%s at %s has no sandbox\n", remote, branch)
+	}
+	for _, c := range closed {
+		fmt.Printf("%s: %s\n", c.Name, c.Phase)
+		if c.Why != "" {
+			fmt.Println("  " + strings.ReplaceAll(c.Why, "\n", "\n  "))
+		}
+	}
+	return nil
+}
+
 // acpArgs is acp's -image and -secrets, in any order, and the MCP command after them.
 func acpArgs(args []string) (image string, secrets []string, mcp []string, err error) {
 	for len(args) >= 2 && (args[0] == "-image" || args[0] == "-secret") {

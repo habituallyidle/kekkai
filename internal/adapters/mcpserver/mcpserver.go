@@ -23,6 +23,7 @@ type Sandboxes interface {
 	List(context.Context) (any, error)
 	Create(context.Context, Create) (any, error)
 	Project(context.Context, Open) (any, error)
+	CloseProject(context.Context, Close) (any, error)
 	Start(context.Context, string) (any, error)
 	Stop(context.Context, string) (any, error)
 	Sleep(context.Context, string) (any, error)
@@ -54,6 +55,11 @@ type Open struct {
 	Branch  string   `json:"branch,omitempty" jsonschema:"checked out; made from what was cloned when the remote has none; left out, the remote's default"`
 	Image   string   `json:"image,omitempty" jsonschema:"one of offer()'s images, and so its agent; left out, the default"`
 	Secrets []string `json:"secrets,omitempty" jsonschema:"names from offer(), given as well as the image's defaults, such as GH_TOKEN for a private repository; fixed when the sandbox is made"`
+}
+
+type Close struct {
+	Remote string `json:"remote" jsonschema:"the repository as git has it, as for open"`
+	Branch string `json:"branch,omitempty" jsonschema:"as for open"`
 }
 
 type Run struct {
@@ -154,6 +160,8 @@ func tools(s Sandboxes) []tool {
 			"the repository cloned into it (over https, with GH_TOKEN when the sandbox has it: ask for it in secrets for a private repository) "+
 			"and the branch checked out. "+
 			"The same repository, branch and image are always the same sandbox, whoever asks. Answers its name and the folder to work in.", s.Project),
+		define("close", "Done with a git repository at a branch, with whichever image: each of its sandboxes is destroyed when "+
+			"its clone has nothing the remote lacks, else stopped, its disk kept, and the answer says what is not pushed.", s.CloseProject),
 		define("start", "Start a stopped sandbox (its disk as it was), or wake a sleeping one (its programs where they were).",
 			func(ctx context.Context, in Name) (any, error) { return s.Start(ctx, in.Name) }),
 		define("stop", "Stop a sandbox: its programs end, its disk stays.",

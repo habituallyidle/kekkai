@@ -163,6 +163,8 @@ PROJECT_MUTANTS = [
      "append(append([]string{}, img.DefaultSecrets...), secrets...)", "img.DefaultSecrets"),
     ("a secret asked for twice is given twice",
      "if !contains(given, secret) {", "if true {"),
+    ("close looks for the default image's sandbox only",
+     "for _, image := range sorted(p.Images) {\n\t\tproject, err", "for _, image := range []string{p.DefaultImage} {\n\t\tproject, err"),
 ]
 
 GATEWAY = pathlib.Path("internal/adapters/sshgateway/sshgateway.go")
