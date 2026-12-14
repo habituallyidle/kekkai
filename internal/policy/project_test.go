@@ -35,7 +35,7 @@ func TestAProjectsSandboxIsNamedAfterItsRepositoryBranchAndImage(t *testing.T) {
 		{"git@github.com:me/My_App.v2.git", "", "", "my-app-v2", "/work/my-app-v2"},
 		{"git@github.com:me/a-very-long-repository-name.git", "feature-goes-on-and-on", "", "a-very-long-repository-name-featu-#", "/work/a-very-long-repository-name"},
 	} {
-		got, err := p.Project(c.remote, c.branch, c.image)
+		got, err := p.Project(c.remote, c.branch, c.image, nil)
 		if err != nil {
 			t.Fatalf("Project(%q, %q, %q): %v", c.remote, c.branch, c.image, err)
 		}
@@ -67,7 +67,35 @@ func TestAProjectIsRefusedWhatIsNoRepositoryOrBranch(t *testing.T) {
 		{"https://github.com/me/app", "a b", "", "not a branch"},
 		{"https://github.com/me/app", "main", "nope", "no image"},
 	} {
-		_, err := p.Project(c.remote, c.branch, c.image)
+		_, err := p.Project(c.remote, c.branch, c.image, nil)
 		refused(t, c.words, err)
+	}
+}
+
+// A project's sandbox has its image's default secrets and those asked for as well: a caller
+// asks for a token (GH_TOKEN, for a private repository) without having to know the defaults.
+func TestAProjectHasItsImagesSecretsAndThoseAskedFor(t *testing.T) {
+	p := example()
+	for _, c := range []struct {
+		image  string
+		asked  []string
+		secret []string
+	}{
+		{"", nil, []string{"LOGIN"}},
+		{"", []string{"KEY"}, []string{"LOGIN", "KEY"}},
+		{"agent", []string{"KEY", "LOGIN", "KEY"}, []string{"LOGIN", "KEY"}},
+		{"plain", nil, nil},
+	} {
+		got, err := p.Project("https://github.com/me/app", "main", c.image, c.asked)
+		if err != nil || strings.Join(got.Secrets, ",") != strings.Join(c.secret, ",") {
+			t.Errorf("Project(%q, %v): secrets %v, %v; want %v", c.image, c.asked, got.Secrets, err, c.secret)
+		}
+	}
+	for _, c := range []struct {
+		image string
+		asked []string
+	}{{"", []string{"NOPE"}}, {"plain", []string{"LOGIN"}}, {"", []string{"KEY; id"}}} {
+		_, err := p.Project("https://github.com/me/app", "main", c.image, c.asked)
+		refused(t, "may not be given", err)
 	}
 }

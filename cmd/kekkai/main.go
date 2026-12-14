@@ -617,7 +617,7 @@ func main() {
 	}
 	dir := flag.String("dir", os.Getenv("KEKKAI_DIR"), "data directory (default $KEKKAI_DIR)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: kekkai [-dir DIR] init|create|start|stop|sleep|destroy|get|list|log|exec|shell|connect|mcp|tick|volume [ID] [...]; kekkai acp [-image IMAGE] MCP...")
+		fmt.Fprintln(os.Stderr, "usage: kekkai [-dir DIR] init|create|start|stop|sleep|destroy|get|list|log|exec|shell|connect|mcp|tick|volume [ID] [...]; kekkai acp [-image IMAGE] [-secret NAME]... MCP...")
 	}
 	flag.Parse()
 	out := json.NewEncoder(os.Stdout)

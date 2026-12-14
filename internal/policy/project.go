@@ -21,6 +21,9 @@ type Project struct {
 	Branch string // empty: the remote's default
 	Image  string
 	Key    string // what the sandbox is: see ProjectKey
+	// Secrets are the image's defaults and those asked for: what the sandbox is made with,
+	// and what it must have when it was made before.
+	Secrets []string
 }
 
 var (
@@ -29,14 +32,25 @@ var (
 	branchOK  = regexp.MustCompile(`^[A-Za-z0-9._/+-]+$`)
 )
 
-// Project is the place for a repository at a branch, with image ("": the default). remote is
-// as git has it: https, ssh:// or scp-like (git@host:owner/repo).
-func (p Policy) Project(remote, branch, image string) (Project, error) {
+// Project is the place for a repository at a branch, with image ("": the default) and its
+// secrets as well as those asked for. remote is as git has it: https, ssh:// or scp-like
+// (git@host:owner/repo).
+func (p Policy) Project(remote, branch, image string, secrets []string) (Project, error) {
 	if image == "" {
 		image = p.DefaultImage
 	}
-	if _, ok := p.Images[image]; !ok {
+	img, ok := p.Images[image]
+	if !ok {
 		return Project{}, fmt.Errorf("%w: no image %q: there is %s", ErrRefused, image, strings.Join(sorted(p.Images), ", "))
+	}
+	var given []string
+	for _, secret := range append(append([]string{}, img.DefaultSecrets...), secrets...) {
+		if !contains(img.Secrets, secret) {
+			return Project{}, fmt.Errorf("%w: %s sandboxes may not be given %q: they may have %s", ErrRefused, image, secret, orNothing(img.Secrets))
+		}
+		if !contains(given, secret) {
+			given = append(given, secret)
+		}
 	}
 	remote = HTTPSRemote(strings.TrimSpace(remote))
 	u, err := url.Parse(remote)
@@ -65,7 +79,7 @@ func (p Policy) Project(remote, branch, image string) (Project, error) {
 		key := sha256.Sum256([]byte(ProjectKey(remote, branch, image)))
 		full = strings.TrimRight(full[:min(len(full), 33)], "-") + "-" + hex.EncodeToString(key[:3])
 	}
-	return Project{Name: full, Dir: "/work/" + repository, Remote: remote, Branch: branch, Image: image, Key: ProjectKey(remote, branch, image)}, nil
+	return Project{Name: full, Dir: "/work/" + repository, Remote: remote, Branch: branch, Image: image, Key: ProjectKey(remote, branch, image), Secrets: given}, nil
 }
 
 // ProjectKey is what makes two projects the same one: the repository however its address is

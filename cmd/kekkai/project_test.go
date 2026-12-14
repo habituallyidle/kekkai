@@ -39,9 +39,17 @@ func TestOpenClonesOnceAndChecksOutTheBranch(t *testing.T) {
 			t.Fatalf("branch %q: checked out %q, want %q", c.branch, got, c.want)
 		}
 	}
+	out, err := run(policy.Project{Dir: work, Remote: origin, Key: "app", Secrets: []string{"KEKKAI_TEST_ABSENT"}})
+	if err == nil || !strings.Contains(out, "this sandbox was made without KEKKAI_TEST_ABSENT: destroy it and open it again") {
+		t.Fatalf("a sandbox without a secret asked for: %v %s", err, out)
+	}
+	t.Setenv("KEKKAI_TEST_PRESENT", "x")
+	if out, err := run(policy.Project{Dir: work, Remote: origin, Key: "app", Secrets: []string{"KEKKAI_TEST_PRESENT"}}); err != nil {
+		t.Fatalf("a sandbox with the secret asked for: %v %s", err, out)
+	}
 	other := filepath.Join(dir, "other")
 	git("init", "-q", other)
-	out, err := run(policy.Project{Dir: filepath.Join(dir, "work", "other"), Remote: other, Key: "other"})
+	out, err = run(policy.Project{Dir: filepath.Join(dir, "work", "other"), Remote: other, Key: "other"})
 	if err == nil || !strings.Contains(out, "this sandbox is the project app, not other") {
 		t.Fatalf("a sandbox opened for another project: %v %s", err, out)
 	}

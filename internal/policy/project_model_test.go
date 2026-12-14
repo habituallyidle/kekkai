@@ -17,6 +17,8 @@ import (
 //     with image plain), two long ones alike in their first 40, and names git refuses.
 //   - images: the default by "" and by name, plain, one the policy lacks, and two spelled alike
 //     once names (Odd_Image, odd-image).
+//   - secrets asked for: none, one of the image's, a default and another asked twice, one no
+//     image may have.
 //
 // The invariants:
 //  1. Every answer is a refusal (ErrRefused) or a project whose name is a sandbox's name, whose
@@ -25,7 +27,10 @@ import (
 //  3. Within one repository, another branch or image is another sandbox.
 //  4. Two projects with the same name and different keys are told apart in the sandbox by their
 //     keys: the key is all of what the project is, so this holds when 2 does.
-//  5. What is refused is exactly what is no repository, no branch's name, or no image of the policy.
+//  5. What is refused is exactly what is no repository, no branch's name, no image of the policy,
+//     or a secret the image may not have.
+//  6. A project's secrets are its image's defaults and those asked for, each once, and no other;
+//     they are not what the project is: asked for otherwise, it is the same sandbox.
 func TestProjectModel(t *testing.T) {
 	p := example()
 	p.Images["Odd_Image"], p.Images["odd-image"] = p.Images["plain"], p.Images["plain"]
@@ -43,6 +48,7 @@ func TestProjectModel(t *testing.T) {
 		"feature-with-a-very-long-name-number-one", "feature-with-a-very-long-name-number-two"}
 	badBranches := []string{"-x", "a..b", "a b", "x.lock", "x/", "/x", "a~b"}
 	images := []string{"", "agent", "plain", "Odd_Image", "odd-image", "missing"}
+	asks := [][]string{nil, {"KEY"}, {"KEY", "LOGIN", "KEY"}, {"NOPE"}}
 
 	type answer struct {
 		repo    int
@@ -55,38 +61,53 @@ func TestProjectModel(t *testing.T) {
 		for _, remote := range spelled {
 			for _, branch := range append(append([]string{}, branches...), badBranches...) {
 				for _, image := range images {
-					got, err := p.Project(remote, branch, image)
-					valid := r < len(repositories) && !contains(badBranches, branch) && image != "missing"
-					if err != nil {
-						if !errors.Is(err, ErrRefused) {
-							t.Fatalf("Project(%q, %q, %q): %v is not a refusal", remote, branch, image, err) // 1
+					for _, asked := range asks {
+						want := image
+						if want == "" {
+							want = p.DefaultImage
 						}
-						if valid {
-							t.Fatalf("Project(%q, %q, %q) refused: %v", remote, branch, image, err) // 5
+						got, err := p.Project(remote, branch, image, asked)
+						valid := r < len(repositories) && !contains(badBranches, branch) && image != "missing"
+						for _, secret := range asked {
+							valid = valid && contains(p.Images[want].Secrets, secret)
 						}
-						continue
+						if err != nil {
+							if !errors.Is(err, ErrRefused) {
+								t.Fatalf("Project(%q, %q, %q): %v is not a refusal", remote, branch, image, err) // 1
+							}
+							if valid {
+								t.Fatalf("Project(%q, %q, %q) refused: %v", remote, branch, image, err) // 5
+							}
+							continue
+						}
+						if !valid {
+							t.Fatalf("Project(%q, %q, %q) granted: %+v", remote, branch, image, got) // 5
+						}
+						if _, err := p.ID(got.Name); err != nil || strings.HasPrefix(got.Name, "-") || strings.HasSuffix(got.Name, "-") {
+							t.Fatalf("Project(%q, %q, %q): name %q: %v", remote, branch, image, got.Name, err) // 1
+						}
+						if dir, ok := strings.CutPrefix(got.Dir, "/work/"); !ok || name(dir) != dir {
+							t.Fatalf("Project(%q): folder %q", remote, got.Dir) // 1
+						}
+						u, err := url.Parse(got.Remote)
+						if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(got.Remote, " '\"$`;|&<>\\") {
+							t.Fatalf("Project(%q): remote %q", remote, got.Remote) // 1
+						}
+						if got.Branch != branch || got.Image != want {
+							t.Fatalf("Project(%q, %q, %q): %+v", remote, branch, image, got)
+						}
+						for i, secret := range got.Secrets {
+							if contains(got.Secrets[:i], secret) || !contains(p.Images[want].DefaultSecrets, secret) && !contains(asked, secret) {
+								t.Fatalf("Project(%q, %v): secrets %v", image, asked, got.Secrets) // 6
+							}
+						}
+						for _, secret := range append(append([]string{}, p.Images[want].DefaultSecrets...), asked...) {
+							if !contains(got.Secrets, secret) {
+								t.Fatalf("Project(%q, %v): secrets %v, no %s", image, asked, got.Secrets, secret) // 6
+							}
+						}
+						granted = append(granted, answer{r, branch, want, got})
 					}
-					if !valid {
-						t.Fatalf("Project(%q, %q, %q) granted: %+v", remote, branch, image, got) // 5
-					}
-					if _, err := p.ID(got.Name); err != nil || strings.HasPrefix(got.Name, "-") || strings.HasSuffix(got.Name, "-") {
-						t.Fatalf("Project(%q, %q, %q): name %q: %v", remote, branch, image, got.Name, err) // 1
-					}
-					if dir, ok := strings.CutPrefix(got.Dir, "/work/"); !ok || name(dir) != dir {
-						t.Fatalf("Project(%q): folder %q", remote, got.Dir) // 1
-					}
-					u, err := url.Parse(got.Remote)
-					if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(got.Remote, " '\"$`;|&<>\\") {
-						t.Fatalf("Project(%q): remote %q", remote, got.Remote) // 1
-					}
-					want := image
-					if want == "" {
-						want = p.DefaultImage
-					}
-					if got.Branch != branch || got.Image != want {
-						t.Fatalf("Project(%q, %q, %q): %+v", remote, branch, image, got)
-					}
-					granted = append(granted, answer{r, branch, want, got})
 				}
 			}
 		}

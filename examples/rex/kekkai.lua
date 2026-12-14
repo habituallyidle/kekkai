@@ -19,7 +19,8 @@
 -- With setup{ rex_hosts = true }, New… does that for every sandbox it makes, and Destroy… removes the host.
 -- Each also runs from the CLI with the sandbox named, and then asks nothing:
 -- rex do kekkai_attach name=NAME, rex do kekkai_destroy name="a b", rex do kekkai_open dir=~/code/app image=opencode
--- When the policy offers several images (each its own agent), Open and New ask which.
+-- When the policy offers several images (each its own agent), Open and New ask which. Open gives
+-- each sandbox it makes setup{ secrets = {...} }, or secrets=A,B from the CLI, besides the image's own.
 --
 -- Tabs reach a sandbox as `kk-NAME`, which needs `kekkai mcp ssh-config` once (Kekkai's README).
 local M = {}
@@ -30,6 +31,7 @@ local options = {
   timeout = 120,    -- seconds for one tool; create waits for the sandbox to boot
   rex_hosts = false, -- true: New… makes each sandbox a Rex host kk-NAME, Destroy… removes it
   rex = nil,        -- the rex command, when actions cannot find it (their PATH may leave it out)
+  secrets = {},     -- what Open repo… asks for as well as the image's own, such as { "GH_TOKEN" } for private repositories
 }
 
 -- rex_command(): the rex CLI. An action's PATH is the server's, which may not have it.
@@ -294,7 +296,7 @@ function M.setup(given)
     description = "The sandbox of the focused tab's git repository at its branch, cloned, and a tab at its agent there",
     category = "Kekkai",
     keywords = "sandbox open project repository git clone branch agent",
-    args = { dir = "string?", image = "string?" },
+    args = { dir = "string?", image = "string?", secrets = "string?" },
     run = function(ctx, args)
       local dir = folder(ctx, args)
       local remote = git(dir, "remote", "get-url", "origin")
@@ -303,7 +305,11 @@ function M.setup(given)
       end
       local image = agent(args, "Which agent works on it")
       if image == nil then return end
-      local opened = tool("open", { remote = remote, branch = git(dir, "branch", "--show-current") or "", image = image }, 900)
+      local input = { remote = remote, branch = git(dir, "branch", "--show-current") or "", image = image }
+      local secrets = {}
+      for name in (args and args.secrets or table.concat(options.secrets, ",")):gmatch("[^,%s]+") do secrets[#secrets + 1] = name end
+      if #secrets > 0 then input.secrets = secrets end -- an empty table would go as {}, not []
+      local opened = tool("open", input, 900)
       if options.rex_hosts then rex_host_once(opened.name) end
       tab(ctx, opened.name, { "session", "attach", opened.dir })
     end,

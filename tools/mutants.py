@@ -154,7 +154,15 @@ PROJECT_MUTANTS = [
     ("a branch may hold ..",
      "strings.Contains(branch, \"..\") || ", ""),
     ("a project of an image the policy lacks is granted",
-     "if _, ok := p.Images[image]; !ok {", "if false {"),
+     "img, ok := p.Images[image]\n\tif !ok {", "img, ok := p.Images[image]\n\tif false && !ok {"),
+    ("a secret the image may not have is given",
+     "if !contains(img.Secrets, secret) {", "if false {"),
+    ("the image's default secrets are not given",
+     "append(append([]string{}, img.DefaultSecrets...), secrets...)", "secrets"),
+    ("the secrets asked for are not given",
+     "append(append([]string{}, img.DefaultSecrets...), secrets...)", "img.DefaultSecrets"),
+    ("a secret asked for twice is given twice",
+     "if !contains(given, secret) {", "if true {"),
 ]
 
 GATEWAY = pathlib.Path("internal/adapters/sshgateway/sshgateway.go")

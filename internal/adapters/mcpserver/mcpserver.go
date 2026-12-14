@@ -50,9 +50,10 @@ type Create struct {
 }
 
 type Open struct {
-	Remote string `json:"remote" jsonschema:"the repository as git has it: https://github.com/owner/repo or git@github.com:owner/repo"`
-	Branch string `json:"branch,omitempty" jsonschema:"checked out; made from what was cloned when the remote has none; left out, the remote's default"`
-	Image  string `json:"image,omitempty" jsonschema:"one of offer()'s images, and so its agent; left out, the default"`
+	Remote  string   `json:"remote" jsonschema:"the repository as git has it: https://github.com/owner/repo or git@github.com:owner/repo"`
+	Branch  string   `json:"branch,omitempty" jsonschema:"checked out; made from what was cloned when the remote has none; left out, the remote's default"`
+	Image   string   `json:"image,omitempty" jsonschema:"one of offer()'s images, and so its agent; left out, the default"`
+	Secrets []string `json:"secrets,omitempty" jsonschema:"names from offer(), given as well as the image's defaults, such as GH_TOKEN for a private repository; fixed when the sandbox is made"`
 }
 
 type Run struct {
@@ -150,7 +151,8 @@ func tools(s Sandboxes) []tool {
 		define("create", "Make a sandbox and start it. It keeps running, with its files, until stop or destroy. "+
 			"The same call again changes nothing; a different size or secrets for an existing name is refused.", s.Create),
 		define("open", "The sandbox for a git repository at a branch, with an image's agent: made and started when needed, "+
-			"the repository cloned into it (over https, with GH_TOKEN when the sandbox has it) and the branch checked out. "+
+			"the repository cloned into it (over https, with GH_TOKEN when the sandbox has it: ask for it in secrets for a private repository) "+
+			"and the branch checked out. "+
 			"The same repository, branch and image are always the same sandbox, whoever asks. Answers its name and the folder to work in.", s.Project),
 		define("start", "Start a stopped sandbox (its disk as it was), or wake a sleeping one (its programs where they were).",
 			func(ctx context.Context, in Name) (any, error) { return s.Start(ctx, in.Name) }),

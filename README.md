@@ -66,7 +66,7 @@ Rex: `examples/rex/kekkai.lua` puts sandboxes in the command palette.
 
 T3 Code: Kekkai is an agent. `kekkai acp ssh HOST kekkai-mcp`, as a Local ACP command (Settings → Providers), runs each project's threads in its repository's sandbox; `kekkai acp -image IMAGE …` is another image's agent. A sandbox is also an SSH environment `kk-NAME`.
 
-One repository at one branch, with one image, is one sandbox, whoever opens it: Rex's Open repo…, T3 Code, or an agent calling the tool `open`. Each image is one agent: `examples/agent` is how session and `acp` run it, Claude Code there, any agent in another image.
+One repository at one branch, with one image, is one sandbox, whoever opens it: Rex's Open repo…, T3 Code, or an agent calling the tool `open`. For a private repository ask for `GH_TOKEN` as well as the image's own secrets: `open`'s `secrets`, `kekkai acp -secret GH_TOKEN …`, or Rex's `setup{ secrets = { "GH_TOKEN" } }`. Each image is one agent: `examples/agent` is how session and `acp` run it, Claude Code there, any agent in another image.
 
 Setup, the gateway (one port, no client config) and the hosts each tool must reach: [INSTALL.md](skills/kekkai/INSTALL.md), section 6.
 

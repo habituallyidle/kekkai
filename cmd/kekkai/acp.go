@@ -67,28 +67,42 @@ func (a agents) ACP(name string) (any, error) {
 	return exit(0), nil
 }
 
-// acpClient is `kekkai acp [-image IMAGE] MCP...`: an ACP agent for a client such as T3 Code, on
-// this command's input and output, whose sessions run in sandboxes with the image's agent (the
-// policy's default without -image). MCP is the command that runs `kekkai mcp` with its policy,
+// acpClient is `kekkai acp [-image IMAGE] [-secret NAME]... MCP...`: an ACP agent for a client
+// such as T3 Code, on this command's input and output, whose sessions run in sandboxes with the
+// image's agent (the policy's default without -image), given each -secret as well as the image's
+// own (GH_TOKEN, for a private repository). MCP is the command that runs `kekkai mcp` with its policy,
 // here or over ssh (`ssh HOST kekkai-mcp`), as in an MCP client's configuration. A session's
 // project folder is opened as Rex and agents over MCP open one (the tool open): the sandbox of its
 // repository at its branch, cloned from its git remote origin; the work comes back the way it
 // leaves any sandbox, pushed.
-func acpClient(args []string) error {
-	image := ""
-	if len(args) >= 2 && args[0] == "-image" {
-		image, args = args[1], args[2:]
+// acpArgs is acp's -image and -secrets, in any order, and the MCP command after them.
+func acpArgs(args []string) (image string, secrets []string, mcp []string, err error) {
+	for len(args) >= 2 && (args[0] == "-image" || args[0] == "-secret") {
+		if args[0] == "-image" {
+			image = args[1]
+		} else {
+			secrets = append(secrets, args[1])
+		}
+		args = args[2:]
 	}
-	mcp := args
-	if len(mcp) == 0 || strings.HasPrefix(mcp[0], "-") {
-		return fmt.Errorf("%w: acp [-image IMAGE] MCP...: MCP is the command that runs kekkai mcp, such as ssh HOST kekkai-mcp", core.ErrInvalid)
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return "", nil, nil, fmt.Errorf("%w: acp [-image IMAGE] [-secret NAME]... MCP...: MCP is the command that runs kekkai mcp, "+
+			"such as ssh HOST kekkai-mcp", core.ErrInvalid)
+	}
+	return image, secrets, args, nil
+}
+
+func acpClient(args []string) error {
+	image, secrets, mcp, err := acpArgs(args)
+	if err != nil {
+		return err
 	}
 	open := func(ctx context.Context, cwd string) (io.ReadWriteCloser, string, error) {
 		remote, branch, err := project(ctx, cwd)
 		if err != nil {
 			return nil, "", err
 		}
-		answer, err := mcpCall(ctx, mcp, "open", map[string]any{"remote": remote, "branch": branch, "image": image})
+		answer, err := mcpCall(ctx, mcp, "open", map[string]any{"remote": remote, "branch": branch, "image": image, "secrets": secrets})
 		if err != nil {
 			return nil, "", fmt.Errorf("the sandbox for %s: %w", remote, err)
 		}
