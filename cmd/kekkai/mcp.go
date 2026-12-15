@@ -42,13 +42,16 @@ const (
 //	kekkai mcp -policy FILE -ssh ADDR               an ssh gateway: ssh -p PORT NAME@HOST is the sandbox NAME;
 //	                                                with -listen too, both
 //	kekkai mcp -policy FILE call TOOL               one tool; its arguments, a JSON object, on standard input
-//	kekkai mcp -policy FILE connect [-alias] NAME   the sandbox's ssh server on standard input and output,
+//	kekkai mcp -policy FILE connect [-alias [PREFIX]] NAME
+//	                                                the sandbox's ssh server on standard input and output,
 //	                                                the sandbox started first (ssh's ProxyCommand); with
-//	                                                -alias, NAME is the ssh alias kk-NAME
+//	                                                -alias, NAME is the ssh alias PREFIXNAME, kk-NAME by default
 //	kekkai mcp -policy FILE acp NAME                the sandbox's ACP agent on standard input and output,
 //	                                                the sandbox started first (kekkai acp's way in)
-//	kekkai mcp -policy FILE ssh-config DEST         the ssh_config block that makes kk-NAME the sandbox NAME
-//	                                                for a machine that reaches this one as `ssh DEST`
+//	kekkai mcp -policy FILE ssh-config [-alias PREFIX] DEST
+//	                                                the ssh_config block that makes PREFIXNAME (kk-NAME by
+//	                                                default) the sandbox NAME, for a machine that reaches
+//	                                                this one as `ssh DEST`; a prefix of its own for each host
 //
 // The secrets a policy offers are this process's environment variables of the same names.
 func mcpCommand(e env, args []string) (any, error) {
@@ -59,7 +62,7 @@ func mcpCommand(e env, args []string) (any, error) {
 	path := flags.String("path", "/mcp", "")
 	sshAddr := flags.String("ssh", "", "")
 	usage := fmt.Errorf("%w: mcp -policy FILE [-listen ADDR [-path PATH]] [-ssh ADDR] | mcp -policy FILE call TOOL | "+
-		"mcp -policy FILE connect [-alias] NAME | mcp -policy FILE acp NAME | mcp -policy FILE ssh-config DEST", core.ErrInvalid)
+		"mcp -policy FILE connect [-alias [PREFIX]] NAME | mcp -policy FILE acp NAME | mcp -policy FILE ssh-config [-alias PREFIX] DEST", core.ErrInvalid)
 	if err := flags.Parse(args); err != nil || *file == "" {
 		return nil, usage
 	}
@@ -84,14 +87,16 @@ func mcpCommand(e env, args []string) (any, error) {
 		}
 		return code, nil
 	case len(rest) == 2 && rest[0] == "ssh-config":
-		return sshConfig(e, p, *file, rest[1])
-	case (len(rest) == 2 || len(rest) == 3 && rest[1] == "-alias") && rest[0] == "connect":
+		return sshConfig(e, p, *file, sshAlias, rest[1])
+	case len(rest) == 4 && rest[0] == "ssh-config" && rest[1] == "-alias":
+		return sshConfig(e, p, *file, rest[2], rest[3])
+	case (len(rest) == 2 || len(rest) >= 3 && len(rest) <= 4 && rest[1] == "-alias") && rest[0] == "connect":
 		name := rest[len(rest)-1]
-		if len(rest) == 3 {
-			var alias bool
-			if name, alias = strings.CutPrefix(name, sshAlias); !alias {
-				name = "" // kk-NAME only: anything else names no sandbox
-			}
+		switch len(rest) { // an alias names no sandbox without its prefix: aliased says ""
+		case 3:
+			name = aliased(sshAlias, name)
+		case 4:
+			name = aliased(rest[2], name)
 		}
 		code, err := a.Connect(name)
 		if err != nil { // the output is the connection: no answer goes there

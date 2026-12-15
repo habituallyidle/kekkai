@@ -284,12 +284,41 @@ SHARE_MUTANTS = [
      "\tt.handles = map[uint64]shareHandle[F]{}\n\treturn files", "\treturn files"),
 ]
 
+SSH = pathlib.Path("cmd/kekkai/ssh.go")
+MCP = pathlib.Path("cmd/kekkai/mcp.go")
+# The last two are connect's and ssh-config's own promises, which test/ checks with kekkai built.
+ALIAS_MUTANTS = [
+    ("a prefix may hold a -, so kk-* takes the names of kk-nas-",
+     "word != \"\" && plain(word, \"\")", "word != \"\" && plain(word, \"-\")"),
+    ("a prefix may hold what a shell or ssh's % tokens read",
+     "word != \"\" && plain(word, \"\")", "word != \"\" && !strings.Contains(word, \"-\")"),
+    ("a prefix may differ from another only by case, which ssh's final pass does not see",
+     " && strings.ToLower(word) == word", ""),
+    ("a prefix may be a bare -, an ssh option",
+     "ok && word != \"\" &&", "ok &&"),
+    ("a prefix needs no -, so kk* takes the names of kk-",
+     "word, ok := strings.CutSuffix(prefix, \"-\")\n\treturn ok &&", "word, ok := strings.CutSuffix(prefix, \"-\")\n\t_ = ok\n\treturn"),
+    ("an alias without its prefix names a sandbox",
+     "\tif !ok {\n\t\treturn \"\"\n\t}\n\treturn name", "\t_ = ok\n\treturn name"),
+    ("ssh-config's ProxyCommand leaves out its prefix",
+     "connect -alias %[1]s %%n", "connect -alias %%n"),
+]
+ALIAS_CLI_MUTANTS = [
+    ("connect takes every alias as kk-'s",
+     "name = aliased(rest[2], name)", "name = aliased(sshAlias, name)"),
+    ("ssh-config writes kk- whatever prefix it is given",
+     "return sshConfig(e, p, *file, rest[2], rest[3])", "return sshConfig(e, p, *file, sshAlias, rest[3])"),
+]
 
-# The flags after the package: core.go's mutants cannot change the share table, so they skip its
+
+# The flags after the package: test/ builds kekkai itself, which go test's cache does not see, so
+# its runs are -count=1; core.go's mutants cannot change the share table, so they skip its
 # model, the slowest test of the package.
 TARGETS = [(CORE, "./internal/core/", CORE_MUTANTS, ["-skip", "^TestShareModel$"]), (SHARE, "./internal/core/", SHARE_MUTANTS, []),
            (POLICY, "./internal/policy/", POLICY_MUTANTS, []), (PROJECT, "./internal/policy/", PROJECT_MUTANTS, ["-run", "Project"]), (GATEWAY, "./internal/adapters/sshgateway/", GATEWAY_MUTANTS, []),
-           (JOURNAL, "./internal/adapters/fsjournal/", JOURNAL_MUTANTS, [])]
+           (JOURNAL, "./internal/adapters/fsjournal/", JOURNAL_MUTANTS, []),
+           (SSH, "./cmd/kekkai/", ALIAS_MUTANTS[:-2], ["-run", "Alias"]), (SSH, "./test/", ALIAS_MUTANTS[-2:], ["-count=1", "-run", "MCPSSHConfig|MCPConnect"]),
+           (MCP, "./test/", ALIAS_CLI_MUTANTS, ["-count=1", "-run", "MCPSSHConfig|MCPConnect"])]
 
 
 def main() -> int:

@@ -60,6 +60,8 @@ ssh -t kk-NAME session attach        # its agent's session (examples/session)
 rex server install ssh://kk-NAME     # then rex -S kk-NAME …
 ```
 
+Several Kekkai hosts: each its ssh-config with a prefix of its own, `kekkai mcp … ssh-config -alias nas- HOST`, so `nas-NAME` is that host's sandbox. In Rex, `setup` again with `alias = "nas-"`; in T3 Code, a provider and a settle action for each host.
+
 Rex: `examples/rex/kekkai.lua` puts sandboxes in the command palette.
 
 <p align="center"><img src="assets/rex-palette.png" width="340" alt="Rex's command palette filtered to kekkai, listing Kekkai: New…, Stop…, Shell…, Sleep…, Attach…, Destroy… and Add to Rex…"></p>

@@ -305,7 +305,10 @@ func TestMCPConnectStartsTheSandboxAndJoinsItsServer(t *testing.T) {
 		t.Fatal("the stopped sandbox's server still listens")
 	}
 	connect := func(name, input string) (string, string, error) {
-		cmd := exec.Command(bin, append([]string{"-dir", h.dir, "mcp", "-policy", h.policy, "connect"}, strings.Fields(name)...)...)
+		// A bound: a connect that should have been refused waits on the sandbox for good.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, append([]string{"-dir", h.dir, "mcp", "-policy", h.policy, "connect"}, strings.Fields(name)...)...)
 		cmd.Stdin = strings.NewReader(input)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -321,6 +324,16 @@ func TestMCPConnectStartsTheSandboxAndJoinsItsServer(t *testing.T) {
 	}
 	if out, stderr, err := connect("-alias door", ""); err == nil || out != "" || !strings.Contains(stderr, "a name is") {
 		t.Fatalf("an alias that is not one: %v %q %q", err, out, stderr)
+	}
+	// A host with a prefix of its own, beside others in one ssh config.
+	if out, stderr, err := connect("-alias kk- kk-door", "kk\n"); err != nil || out != "SSH-2.0-stand-in\r\ngot kk\n" {
+		t.Fatalf("by the alias, its prefix named: %v %q %q", err, out, stderr)
+	}
+	if out, stderr, err := connect("-alias nas- nas-door", "nas\n"); err != nil || out != "SSH-2.0-stand-in\r\ngot nas\n" {
+		t.Fatalf("by an alias of another prefix: %v %q %q", err, out, stderr)
+	}
+	if out, stderr, err := connect("-alias nas- kk-door", ""); err == nil || out != "" || !strings.Contains(stderr, "a name is") {
+		t.Fatalf("an alias of another host's prefix: %v %q %q", err, out, stderr)
 	}
 	if h.phase("cc-door") != "running" {
 		t.Fatal("it was not started for the connection")
@@ -545,10 +558,21 @@ func TestMCPSSHConfig(t *testing.T) {
 	h := newAgentHost(t)
 	out, err := exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "ssh-config", "ssh://me@nas:2222").Output()
 	text := string(out)
-	for _, words := range []string{"Host kk-*\n", "  User agent\n", "  ForwardAgent no\n", "  ForwardX11 no\n", "ProxyCommand ssh ssh://me@nas:2222 " + bin + " -dir " + h.dir + " mcp -policy " + h.policy + " connect -alias %n\n"} {
+	for _, words := range []string{"Host kk-*\n", "  User agent\n", "  ForwardAgent no\n", "  ForwardX11 no\n", "ProxyCommand ssh ssh://me@nas:2222 " + bin + " -dir " + h.dir + " mcp -policy " + h.policy + " connect -alias kk- %n\n"} {
 		if err != nil || !strings.Contains(text, words) {
 			t.Fatalf("%v: no %q in\n%s", err, words, text)
 		}
+	}
+	// A second host's block, beside the first in one ssh config: its own prefix.
+	out, err = exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "ssh-config", "-alias", "nas-", "nas").Output()
+	text = string(out)
+	for _, words := range []string{"Host nas-*\n", "ProxyCommand ssh nas " + bin + " -dir " + h.dir + " mcp -policy " + h.policy + " connect -alias nas- %n\n"} {
+		if err != nil || !strings.Contains(text, words) {
+			t.Fatalf("%v: no %q in\n%s", err, words, text)
+		}
+	}
+	if out, err := exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "ssh-config", "-alias", "kk-nas-", "nas").Output(); err == nil || !strings.Contains(string(out), "a prefix is") {
+		t.Fatalf("a prefix whose names kk-* would take: %v %s", err, out)
 	}
 	if out, err := exec.Command(bin, "-dir", h.dir, "mcp", "-policy", h.policy, "ssh-config", "nas;rm").Output(); err == nil || !strings.Contains(string(out), "DEST is") {
 		t.Fatalf("a destination a shell would read as two: %v %s", err, out)

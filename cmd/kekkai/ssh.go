@@ -19,8 +19,26 @@ import (
 	"github.com/habituallyidle/kekkai/internal/policy"
 )
 
-// sshAlias starts the ssh name of a sandbox for ssh-config: kk-NAME.
+// sshAlias starts the ssh name of a sandbox for ssh-config when nothing else is asked: kk-NAME.
 const sshAlias = "kk-"
+
+// aliasPrefix is whether prefix may start the ssh names of one host's sandboxes: lowercase letters
+// and digits, then one '-'. So no two hosts' prefixes start one another, and ssh, which takes the
+// first Host block that matches, never sends a name to the other host; nor does its final pass,
+// which matches the name lowercased for what the first left unset.
+func aliasPrefix(prefix string) bool {
+	word, ok := strings.CutSuffix(prefix, "-")
+	return ok && word != "" && plain(word, "") && strings.ToLower(word) == word
+}
+
+// aliased is the sandbox the ssh name alias is on the host whose prefix is prefix, or "" for none.
+func aliased(prefix, alias string) string {
+	name, ok := strings.CutPrefix(alias, prefix)
+	if !ok {
+		return ""
+	}
+	return name
+}
 
 // Keys is the keys that may log in to the sandbox name: its image's file, read at each login,
 // so a key taken out of it is out at once.
@@ -108,9 +126,12 @@ func makeKey(path string) error {
 	return nil
 }
 
-// sshConfig is the ssh_config block that makes `ssh kk-NAME` the sandbox NAME, for a machine that
+// sshConfig is the ssh_config block that makes `ssh PREFIXNAME` the sandbox NAME, for a machine that
 // reaches this one as `ssh DEST`: its ProxyCommand runs `kekkai mcp connect` here.
-func sshConfig(e env, p policy.Policy, file, dest string) (any, error) {
+func sshConfig(e env, p policy.Policy, file, prefix, dest string) (any, error) {
+	if !aliasPrefix(prefix) {
+		return nil, fmt.Errorf("%w: %s: a prefix is lowercase letters and digits, then a -, such as nas-", policy.ErrRefused, prefix)
+	}
 	if dest == "" || strings.HasPrefix(dest, "-") || !plain(dest, "@.:/_-") {
 		return nil, fmt.Errorf("%w: DEST is what `ssh DEST` reaches this host by, such as bub or ssh://me@host:2222", policy.ErrRefused)
 	}
@@ -142,7 +163,7 @@ func sshConfig(e env, p policy.Policy, file, dest string) (any, error) {
 	if len(users) == 0 {
 		return nil, fmt.Errorf("%w: no image of this policy has an ssh server", policy.ErrRefused)
 	}
-	user := "  # User: the image's account; log in as USER@" + sshAlias + "NAME\n"
+	user := "  # User: the image's account; log in as USER@" + prefix + "NAME\n"
 	if len(users) == 1 {
 		for each := range users {
 			user = "  User " + each + "\n"
@@ -157,7 +178,7 @@ func sshConfig(e env, p policy.Policy, file, dest string) (any, error) {
 # sandbox, and the key is the sandbox's to change. Nothing of this machine's is lent to it: the
 # sandbox runs code no one has read.
 Host %[1]s*
-%[3]s  ProxyCommand ssh %[2]s %[4]s -dir %[5]s mcp -policy %[6]s connect -alias %%n
+%[3]s  ProxyCommand ssh %[2]s %[4]s -dir %[5]s mcp -policy %[6]s connect -alias %[1]s %%n
   ForwardAgent no
   ForwardX11 no
   ForwardX11Trusted no
@@ -165,7 +186,7 @@ Host %[1]s*
   StrictHostKeyChecking no
   UserKnownHostsFile /dev/null
   LogLevel ERROR
-`, sshAlias, dest, user, words[0], words[1], words[2])
+`, prefix, dest, user, words[0], words[1], words[2])
 	return exit(0), nil
 }
 
