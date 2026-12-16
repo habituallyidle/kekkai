@@ -12,7 +12,7 @@ flowchart TB
             Wire["httpapi/wire.go<br/>JSON specs, views, error codes"]
             App["app.Service<br/>journal first, then act<br/>observe → core.Step → attempt"]
             Core["core (pure)<br/>State, Step, Limits, Expire, egress policy"]
-            Ports{{"ports<br/>Journal · Disks · Machines · Guests · Clock"}}
+            Ports{{"ports<br/>Journal · Disks · Machines · Supervisors · Guests · Clock"}}
         end
 
         subgraph adapters["Adapters"]
@@ -63,7 +63,7 @@ flowchart TB
     FC --> Disks
     FC --> Vols
     FC -->|"boot, halt, pause, suspend, resume<br/>Firecracker API socket"| vm
-    FC -->|"starts on boot/resume"| sup
+    Ports -->|"Supervisors: started on boot/resume, ended once the VM is gone"| sup
     GRPC -->|"ready, env, workload, sync, clock<br/>vsock :9000"| Guest
 
     Ctl -->|"guestrpc over vsock :9000"| Guest

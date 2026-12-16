@@ -59,7 +59,7 @@ func reach(e env, id core.ID, start bool, wait time.Duration, port int) (net.Con
 			return nil, err
 		}
 	}
-	svc, err := e.service(false)
+	svc, err := e.service()
 	if err != nil {
 		return nil, err
 	}

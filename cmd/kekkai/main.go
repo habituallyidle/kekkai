@@ -139,14 +139,10 @@ func load(dir string) (env, error) {
 	return env{dir: dir, cfg: cfg, host: h, limits: limits}, nil
 }
 
-// service opens the application over the journal. With write, the caller holds the lock and
-// machines are supervised; without, nothing is changed and nothing is started.
-func (e env) service(write bool) (*app.Service, error) {
-	var machines ports.Machines = e.host
-	if write {
-		machines = supervised{e.host, e}
-	}
-	return app.New(e.limits, fsjournal.New(filepath.Join(e.dir, "journal.json")), e.host, machines, guestrpc.New(e.host.Dial), wallClock{})
+// service opens the application over the journal. Only a caller that holds the lock may change
+// anything through it.
+func (e env) service() (*app.Service, error) {
+	return app.New(e.limits, fsjournal.New(filepath.Join(e.dir, "journal.json")), e.host, e.host, supervisors{e}, guestrpc.New(e.host.Dial), wallClock{})
 }
 
 // locked runs one change as the only writer of the data directory.
@@ -162,56 +158,39 @@ func (e env) locked(change func(*app.Service) error) error {
 	caught := make(chan os.Signal, 1)
 	signal.Notify(caught, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(caught)
-	svc, err := e.service(true)
+	svc, err := e.service()
 	if err != nil {
 		return err
 	}
 	return change(svc)
 }
 
-// supervised gives every VM that starts its supervisor, and gives one back to a VM found
-// without (it was killed, or the machine that started it logged out).
-type supervised struct {
-	host
-	env env
+// supervisors are the sandboxes' supervisors: each a kekkai supervise process, whose mark is
+// DIR/sandboxes/ID/supervisor.json.
+type supervisors struct{ env env }
+
+func (s supervisors) mark(id core.ID) string {
+	return filepath.Join(s.env.sandbox(id), "supervisor.json")
 }
 
-func (s supervised) Boot(ctx context.Context, id core.ID, run int, spec core.Spec, slot int) error {
-	if err := s.host.Boot(ctx, id, run, spec, slot); err != nil {
-		return err
+func (s supervisors) Up(id core.ID) bool {
+	_, up := procid.Read(s.mark(id))
+	return up
+}
+
+// End kills the supervisor: what it would still do, the command that ends it does. A
+// supervisor that ends itself, after its VM, has already closed its socket and stops being
+// one; it exits once it has had the host catch up.
+func (s supervisors) End(_ context.Context, id core.ID) error {
+	if mark, up := procid.Read(s.mark(id)); up && mark.PID == os.Getpid() {
+		return os.Remove(s.mark(id))
 	}
-	return s.supervise(ctx, id)
+	return procid.Kill(s.mark(id), 5*time.Second)
 }
 
-func (s supervised) Resume(ctx context.Context, id core.ID, run int, spec core.Spec, slot int) error {
-	if err := s.host.Resume(ctx, id, run, spec, slot); err != nil {
-		return err
-	}
-	return s.supervise(ctx, id)
-}
-
-// supervise gives a VM that just started its supervisor. A VM without one is not the sandbox
-// that was asked for: it has no way out and nothing to speak for it.
-func (s supervised) supervise(ctx context.Context, id core.ID) error {
-	err := s.env.supervise(id)
-	if err != nil {
-		_ = s.Halt(ctx, id)
-	}
-	return err
-}
-
-func (s supervised) Alive(id core.ID) (bool, int, error) {
-	alive, run, err := s.host.Alive(id)
-	if alive && err == nil {
-		if _, up := procid.Read(filepath.Join(s.env.sandbox(id), "supervisor.json")); !up {
-			_ = s.env.supervise(id)
-		}
-	}
-	return alive, run, err
-}
-
-// supervise starts the sandbox's supervisor and returns once it answers.
-func (e env) supervise(id core.ID) error {
+// Start starts the sandbox's supervisor and returns once it answers.
+func (s supervisors) Start(_ context.Context, id core.ID) error {
+	e := s.env
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -232,7 +211,8 @@ func (e env) supervise(id core.ID) error {
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
-	if err := procid.Write(filepath.Join(dir, "supervisor.json"), cmd.Process.Pid, 0); err != nil {
+	if err := procid.Write(s.mark(id), cmd.Process.Pid, 0); err != nil {
+		_ = cmd.Process.Kill() // unmarked, it would answer for the sandbox and nothing could end it
 		return err
 	}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
@@ -271,7 +251,8 @@ func (o one) Forward(ctx context.Context, port int) (io.ReadWriteCloser, error) 
 
 // runSupervisor is the process beside one VM. It serves what is addressed to the running
 // sandbox on DIR/sandboxes/ID/ctl.sock, runs the sandbox's way out and serves its shares if it
-// has them, and when the VM ends or its time is up, has the host catch up (one tick) and exits.
+// has them, and when the VM ends or its time is up, stops answering, has the host catch up (one
+// tick) and exits.
 func runSupervisor(e env, id core.ID) error {
 	dir := e.sandbox(id)
 	vm, alive := procid.Read(filepath.Join(dir, "vm.json"))
@@ -345,6 +326,7 @@ func runSupervisor(e env, id core.ID) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	_ = server.Close()
 	return e.locked(func(svc *app.Service) error { return svc.Tick(context.Background()) })
 }
 
@@ -543,7 +525,7 @@ func command(dir, name string, args []string) (any, error) {
 		return connect(e, id, args)
 	}
 	// What follows changes nothing, so it does not wait for the lock.
-	svc, err := e.service(false)
+	svc, err := e.service()
 	if err != nil {
 		return nil, err
 	}

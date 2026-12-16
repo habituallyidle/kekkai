@@ -14,7 +14,9 @@ import (
 // adversarial: any action may fail, any VM may die at any moment, and commands arrive in
 // any order. A command that dies midway is the case "every remaining action fails". A failed action
 // may also fail badly: a suspend may kill the VM without saving it, or save it and leave it
-// alive; a resume may use the saved memory up and still not produce a VM.
+// alive; a resume may use the saved memory up and still not produce a VM; a boot or a resume may
+// leave a supervisor up without its VM. A supervisor may die at any moment, and outlives a VM
+// that dies until something ends it.
 //
 // Run numbers grow without bound, so states are compared modulo the only facts the core
 // reads about them: Run == 0, Launched == Run, and whether the live VM belongs to Run.
@@ -56,11 +58,11 @@ func (n node) key() string {
 		r, ok := n.s[id]
 		o := n.w[id]
 		if !ok {
-			fmt.Fprintf(&b, "%s:-/%v%v%v|", id, o.Disk, o.Alive, o.SnapRun != 0)
+			fmt.Fprintf(&b, "%s:-/%v%v%v%v|", id, o.Disk, o.Alive, o.SnapRun != 0, o.Supervised)
 			continue
 		}
-		fmt.Fprintf(&b, "%s:%d%d%v/%d/%d/%v/%v/%v%v%v/%v%v%v%v/%d|", id, r.Spec.MemMiB, r.Spec.Lifetime, r.Spec.TTLSeconds > 0, r.Slot, r.Desired,
-			r.Run == 0, r.Launched == r.Run, o.Disk, o.Alive, o.Alive && o.Run == r.Run,
+		fmt.Fprintf(&b, "%s:%d%d%v/%d/%d/%v/%v/%v%v%v%v/%v%v%v%v/%d|", id, r.Spec.MemMiB, r.Spec.Lifetime, r.Spec.TTLSeconds > 0, r.Slot, r.Desired,
+			r.Run == 0, r.Launched == r.Run, o.Disk, o.Alive, o.Alive && o.Run == r.Run, o.Supervised,
 			o.SnapRun != 0, o.SnapRun == r.Run, o.SnapRun == r.Run-1, o.SnapRun != 0 && n.ghost[id].fresh, n.startsThisRun(id))
 	}
 	return b.String()
@@ -98,6 +100,7 @@ const (
 	works
 	failsBadly // suspend: the VM died unsaved; resume: the saved memory was used up for nothing
 	halfWorks  // suspend: the memory was saved and the VM is still alive
+	strands    // boot, resume: the VM is not up and its supervisor is (a resume's memory is used up)
 )
 
 func outcomesOf(k Kind) []int {
@@ -105,7 +108,9 @@ func outcomesOf(k Kind) []int {
 	case Suspend:
 		return []int{fails, works, failsBadly, halfWorks}
 	case Resume:
-		return []int{fails, works, failsBadly}
+		return []int{fails, works, failsBadly, strands}
+	case Boot:
+		return []int{fails, works, strands}
 	}
 	return []int{fails, works}
 }
@@ -116,8 +121,8 @@ func round(t *testing.T, n node, outcome func(i int) int) (node, int) {
 	w, gh := copyWorld(n.w), copyGhost(n.ghost)
 	for id := range n.s {
 		if _, kept := s[id]; !kept {
-			if o := n.w[id]; o.Alive || o.Disk || o.SnapRun != 0 {
-				t.Fatalf("forgot %s while its VM, disk or saved memory still exists\n%s", id, n.trace)
+			if o := n.w[id]; o.Alive || o.Disk || o.SnapRun != 0 || o.Supervised {
+				t.Fatalf("forgot %s while its VM, disk, saved memory or supervisor still exists\n%s", id, n.trace)
 			}
 			delete(w, id)
 			delete(gh, id)
@@ -125,6 +130,17 @@ func round(t *testing.T, n node, outcome func(i int) int) (node, int) {
 	}
 	for i, a := range acts {
 		o, g := w[a.ID], gh[a.ID]
+		r := n.s[a.ID]
+		switch {
+		case (a.Kind == Boot || a.Kind == Resume) && o.Supervised:
+			t.Fatalf("I15 %s launches a VM while the last VM's supervisor is still up: the new VM would be answered for by the old\n%s", a.ID, n.trace)
+		case a.Kind == Supervise && (r.Desired != Running || !o.Alive || o.Run != r.Run):
+			t.Fatalf("I16 %s is given a supervisor while it is not a running sandbox's VM: something happened on its own\n%s", a.ID, n.trace)
+		case a.Kind == Unsupervise && o.Alive:
+			t.Fatalf("I17 %s has its supervisor ended while its VM lives\n%s", a.ID, n.trace)
+		case a.Kind == RemoveDisk && o.Supervised:
+			t.Fatalf("I18 %s has its disk, and with it its supervisor's mark, removed while the supervisor is up\n%s", a.ID, n.trace)
+		}
 		if a.Kind == Boot || a.Kind == Resume { // counted when authorised, whether or not it succeeds
 			if a.Kind == Resume && (o.SnapRun == 0 || !g.fresh) {
 				t.Fatalf("I11 %s resumes memory that is missing, or saved before another VM used its disk\n%s", a.ID, n.trace)
@@ -153,8 +169,14 @@ func round(t *testing.T, n node, outcome func(i int) int) (node, int) {
 			o.SnapRun = 0
 		case a.Kind == MakeDisk:
 			o.Disk = true
+		case a.Kind == Boot && result == strands:
+			o.Supervised = true
 		case a.Kind == Boot:
-			o.Alive, o.Run = true, a.Run
+			o.Alive, o.Run, o.Supervised = true, a.Run, true
+		case a.Kind == Supervise:
+			o.Supervised = true
+		case a.Kind == Unsupervise:
+			o.Supervised = false
 		case a.Kind == Suspend && result == failsBadly:
 			o.Alive = false
 		case a.Kind == Suspend:
@@ -162,8 +184,10 @@ func round(t *testing.T, n node, outcome func(i int) int) (node, int) {
 			o.Alive = result == halfWorks
 		case a.Kind == Resume && result == failsBadly:
 			o.SnapRun = 0
+		case a.Kind == Resume && result == strands:
+			o.SnapRun, o.Supervised = 0, true
 		case a.Kind == Resume:
-			o.Alive, o.Run, o.SnapRun = true, a.Run, 0
+			o.Alive, o.Run, o.SnapRun, o.Supervised = true, a.Run, 0, true
 			resumed++
 		}
 		w[a.ID], gh[a.ID] = o, g
@@ -224,8 +248,25 @@ func checkInvariants(t *testing.T, n node) {
 		fail("I5 %d MiB wanted running of a %d MiB budget", wanted, mLimits.MemMiB)
 	}
 	for id, o := range n.w {
-		if _, known := n.s[id]; !known && (o.Alive || o.Disk || o.SnapRun != 0) {
-			fail("I4 %s has a VM, disk or saved memory and no record", id)
+		if _, known := n.s[id]; !known && (o.Alive || o.Disk || o.SnapRun != 0 || o.Supervised) {
+			fail("I4 %s has a VM, disk, saved memory or supervisor and no record", id)
+		}
+	}
+	_, acts := Step(n.s, mLimits, n.w)
+	ending := map[ID]bool{}
+	for _, a := range acts {
+		if a.Kind == Unsupervise {
+			ending[a.ID] = true
+		}
+	}
+	for id, o := range n.w {
+		if o.Supervised && !o.Alive && !ending[id] {
+			fail("I19 the supervisor of %s outlives its VM: the next round does not end it", id)
+		}
+	}
+	for id, r := range n.s {
+		if o := n.w[id]; (Phase(r, o) == "stopped" || Phase(r, o) == "asleep") && (o.Alive || o.Supervised) {
+			fail("I21 %s reads as %s while its VM or its supervisor is up", id, Phase(r, o))
 		}
 	}
 }
@@ -234,7 +275,7 @@ func checkInvariants(t *testing.T, n node) {
 // within a fixed number of rounds, where reality matches what is wanted.
 func checkConvergence(t *testing.T, n node) {
 	t.Helper()
-	const bound = 6
+	const bound = 4 // a destroy of a live sandbox: halt, end its supervisor, remove its disk, forget it, then nothing
 	cur := n
 	for i := 0; ; i++ {
 		next, acts := round(t, cur, func(int) int { return works })
@@ -264,16 +305,16 @@ func checkConvergence(t *testing.T, n node) {
 		o := cur.w[id]
 		switch r.Desired {
 		case Running:
-			if !o.Alive || o.Run != r.Run || o.SnapRun != 0 {
-				t.Fatalf("fixed point leaves %s wanted running and not running, or with saved memory\ntrace: %s", id, n.trace)
+			if !o.Alive || o.Run != r.Run || o.SnapRun != 0 || !o.Supervised {
+				t.Fatalf("fixed point leaves %s wanted running and not running, unsupervised, or with saved memory\ntrace: %s", id, n.trace)
 			}
 		case Stopped:
-			if o.Alive || !o.Disk || o.SnapRun != 0 {
-				t.Fatalf("fixed point leaves stopped %s alive, without disk or with saved memory\ntrace: %s", id, n.trace)
+			if o.Alive || o.Supervised || !o.Disk || o.SnapRun != 0 {
+				t.Fatalf("fixed point leaves stopped %s alive, supervised, without disk or with saved memory\ntrace: %s", id, n.trace)
 			}
 		case Asleep:
-			if o.Alive || !o.Disk || o.SnapRun != r.Run {
-				t.Fatalf("fixed point leaves sleeping %s alive, or without its disk and memory\ntrace: %s", id, n.trace)
+			if o.Alive || o.Supervised || !o.Disk || o.SnapRun != r.Run {
+				t.Fatalf("fixed point leaves sleeping %s alive, supervised, or without its disk and memory\ntrace: %s", id, n.trace)
 			}
 		case Gone:
 			t.Fatalf("fixed point still holds destroyed %s\ntrace: %s", id, n.trace)
@@ -339,9 +380,15 @@ func successors(t *testing.T, n node) []node {
 			t.Fatalf("I9 start %s refused though it fits the budget\ntrace: %s", id, n.trace)
 		}
 		if s, err := Sleep(n.s, mLimits, id); err == nil && !Equal(s, n.s) {
+			if again, _ := Sleep(s, mLimits, id); !Equal(again, s) {
+				t.Fatalf("I20 a second sleep of %s changes what the first left\ntrace: %s", id, n.trace)
+			}
 			add("sleep "+string(id), same(s))
 		}
 		if s, err := Stop(n.s, id); err == nil && !Equal(s, n.s) {
+			if again, _ := Stop(s, id); !Equal(again, s) {
+				t.Fatalf("I20 a second stop of %s changes what the first left\ntrace: %s", id, n.trace)
+			}
 			add("stop "+string(id), same(s))
 		}
 		if s := Destroy(n.s, id); !Equal(s, n.s) {
@@ -353,6 +400,13 @@ func successors(t *testing.T, n node) []node {
 			o.Alive = false
 			w[id] = o
 			add("die "+string(id), node{s: n.s, w: w, ghost: n.ghost})
+		}
+		if n.w[id].Supervised {
+			w := copyWorld(n.w)
+			o := w[id]
+			o.Supervised = false
+			w[id] = o
+			add("supervisor of "+string(id)+" dies", node{s: n.s, w: w, ghost: n.ghost})
 		}
 	}
 	if s := Expire(n.s, 1); !Equal(s, n.s) {
@@ -419,7 +473,7 @@ func TestModel(t *testing.T) {
 	if resumed == 0 {
 		t.Fatal("no sandbox was ever resumed from saved memory: the model does not reach it")
 	}
-	if len(seen) < 1000 {
+	if len(seen) < 22000 {
 		t.Fatalf("explored only %d states: the model is not exercising the core", len(seen))
 	}
 }

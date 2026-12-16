@@ -233,6 +233,9 @@ func TestLifecycleExecAndFiles(t *testing.T) {
 	if took := time.Since(began); took > 3*time.Second {
 		t.Fatalf("stop took %v: the VM did not die when told", took)
 	}
+	if status, body := h.sandbox("one", "GET", "/health", nil); status != 0 {
+		t.Fatalf("the sandbox's socket answers after stop returned: %d %s", status, body)
+	}
 	if h.phase("one") != "stopped" || h.code("exec", "one", "--", "true") != "not_running" {
 		t.Fatal("after stop")
 	}
@@ -344,6 +347,9 @@ func TestBudgetAndSleep(t *testing.T) {
 	// The local driver cannot save memory, so sleeping is stopping: the caller's code is the
 	// same on every host.
 	h.ok("sleep", "a")
+	if status, body := h.sandbox("a", "GET", "/health", nil); status != 0 {
+		t.Fatalf("the sandbox's socket answers after sleep returned: %d %s", status, body)
+	}
 	if h.phase("a") != "stopped" {
 		t.Fatalf("after sleep: %s", h.phase("a"))
 	}
@@ -465,7 +471,9 @@ func TestPortForward(t *testing.T) {
 		t.Fatalf("the program's own 404 should pass through: %d", status)
 	}
 	h.ok("stop", "web")
-	waitFor(t, "the sandbox's socket to close", func() bool { status, _ := get("hello.txt"); return status == 0 })
+	if status, body := get("hello.txt"); status != 0 {
+		t.Fatalf("the sandbox's socket answers after stop returned: %d %s", status, body)
+	}
 }
 
 // connect is a pipe to a port inside: what is written goes in, what the program answers comes

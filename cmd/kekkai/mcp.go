@@ -191,7 +191,7 @@ func (a agents) view(name string) (core.ID, app.View, error) {
 	if err != nil {
 		return id, app.View{}, err
 	}
-	svc, err := a.e.service(false)
+	svc, err := a.e.service()
 	if err != nil {
 		return id, app.View{}, err
 	}
@@ -202,7 +202,7 @@ func (a agents) view(name string) (core.ID, app.View, error) {
 func (a agents) Offer(context.Context) (any, error) { return a.policy.Offer(), nil }
 
 func (a agents) List(context.Context) (any, error) {
-	svc, err := a.e.service(false)
+	svc, err := a.e.service()
 	if err != nil {
 		return nil, err
 	}

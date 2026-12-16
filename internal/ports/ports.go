@@ -58,6 +58,16 @@ type Machines interface {
 	Console(id core.ID, offset int64) ([]byte, error)
 }
 
+// Supervisors runs the process beside each running VM that answers for its sandbox on its socket.
+type Supervisors interface {
+	// Start starts the sandbox's supervisor and returns once it answers.
+	Start(ctx context.Context, id core.ID) error
+	// End ends the sandbox's supervisor and returns once it answers no more. Ending none succeeds.
+	End(ctx context.Context, id core.ID) error
+	// Up reports whether the sandbox's supervisor is up.
+	Up(id core.ID) bool
+}
+
 // Guests is what running a sandbox needs of the agent inside it.
 type Guests interface {
 	Ready(ctx context.Context, id core.ID) error

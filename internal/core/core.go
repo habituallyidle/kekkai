@@ -375,11 +375,13 @@ func Expire(s State, now int64) State {
 
 // Seen is what the host reports about one sandbox. Run is the run the live VM was started for.
 // SnapRun is the run of the VM whose memory is saved beside the disk, or zero when none is.
+// Supervised says the sandbox's supervisor is up and may answer on its socket.
 type Seen struct {
-	Disk    bool
-	Alive   bool
-	Run     int
-	SnapRun int
+	Disk       bool
+	Alive      bool
+	Run        int
+	SnapRun    int
+	Supervised bool
 }
 
 // World is one observation of every sandbox in the State.
@@ -397,10 +399,15 @@ const (
 	// Resume starts a VM from the saved memory and uses the saved memory up.
 	Resume
 	DropSnapshot
+	// Supervise gives a running VM that lost its supervisor a new one. Boot and Resume start
+	// the supervisor of the VM they launch.
+	Supervise
+	// Unsupervise ends the supervisor of a VM that is gone, and returns once it answers no more.
+	Unsupervise
 )
 
 func (k Kind) String() string {
-	return [...]string{"halt", "remove-disk", "make-disk", "boot", "suspend", "resume", "drop-snapshot"}[k]
+	return [...]string{"halt", "remove-disk", "make-disk", "boot", "suspend", "resume", "drop-snapshot", "supervise", "unsupervise"}[k]
 }
 
 type Action struct {
@@ -410,9 +417,10 @@ type Action struct {
 }
 
 // Step is the reconciler. Given what is wanted and what was seen, it returns the next state
-// and the actions to attempt, in order: halts and suspends, removals, disk creations, boots
-// and resumes. The caller must store the returned state before attempting any action; that is
-// what makes a boot happen at most once per Start even across a crash.
+// and the actions to attempt, in order: halts, suspends and the ends of supervisors, removals,
+// disk creations, supervisors given back, boots and resumes. The caller must store the
+// returned state before attempting any action; that is what makes a boot happen at most once
+// per Start even across a crash.
 //
 // Saved memory is only ever resumed onto the disk it was saved with. Each snapshot carries the
 // run of the VM it came from, and exactly one is valid at a time: that of the current run
@@ -420,6 +428,10 @@ type Action struct {
 // Launching is journaled before the resume is attempted, so from then on that snapshot is
 // invalid, and every invalid snapshot is dropped. No snapshot is therefore resumed twice, or
 // after another VM has written the disk.
+//
+// A supervisor lives no longer than its VM: once the VM is seen gone, its supervisor is ended
+// before anything else, and no VM is launched, and no disk removed, until it is. A stop or a
+// sleep that reached a fixed point has therefore left nothing that answers for the sandbox.
 //
 // Step is deterministic, and a fixed point (same state, no actions) is reached in a bounded
 // number of rounds once actions succeed.
@@ -469,11 +481,15 @@ func Step(s State, lim Limits, w World) (State, []Action) {
 		valid := o.SnapRun != 0 && (r.Desired == Asleep ||
 			(r.Desired == Running && r.Launched != r.Run && o.SnapRun == r.Run-1))
 		stale := o.SnapRun != 0 && !valid
+		if o.Supervised && !o.Alive {
+			first = append(first, Action{Unsupervise, id, 0})
+		}
 		switch r.Desired {
 		case Gone:
 			switch {
 			case o.Alive:
 				first = append(first, Action{Halt, id, o.Run})
+			case o.Supervised: // its mark is on the disk: removed first, the supervisor would be lost
 			case o.Disk: // removing the disk removes memory saved beside it
 				removes = append(removes, Action{RemoveDisk, id, 0})
 			default:
@@ -502,6 +518,8 @@ func Step(s State, lim Limits, w World) (State, []Action) {
 			switch {
 			case stale:
 				removes = append(removes, Action{DropSnapshot, id, 0})
+			case current && !o.Supervised:
+				starts = append(starts, Action{Supervise, id, o.Run})
 			case current:
 			case o.Alive:
 				first = append(first, Action{Halt, id, o.Run})
@@ -523,6 +541,9 @@ func Step(s State, lim Limits, w World) (State, []Action) {
 		if inUse(r.Spec.Volume, next.id) {
 			continue // the VM that had the volume is still being halted, or its memory dropped
 		}
+		if w[next.id].Supervised {
+			continue // the last VM's supervisor is still being ended
+		}
 		live += r.Spec.MemMiB
 		r.Launched = r.Run
 		n[next.id] = r
@@ -541,11 +562,11 @@ func Phase(r Record, o Seen) string {
 		return "running"
 	case r.Desired == Running:
 		return "starting"
-	case r.Desired == Asleep && o.Alive:
+	case r.Desired == Asleep && (o.Alive || o.Supervised):
 		return "suspending"
 	case r.Desired == Asleep:
 		return "asleep"
-	case o.Alive:
+	case o.Alive || o.Supervised:
 		return "stopping"
 	}
 	return "stopped"

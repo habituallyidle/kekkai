@@ -13,29 +13,30 @@ import (
 	"github.com/habituallyidle/kekkai/internal/ports"
 )
 
-// maxRounds bounds one reconciliation. The model checker shows four faithful rounds reach a
+// maxRounds bounds one reconciliation. The model checker shows five faithful rounds reach a
 // fixed point; the rest is room for actions that fail and are retried.
 const maxRounds = 8
 
 // Service serves one command of one process. A caller that changes anything holds the data
 // directory's lock for as long as the service exists.
 type Service struct {
-	state    core.State
-	limits   core.Limits
-	journal  ports.Journal
-	disks    ports.Disks
-	machines ports.Machines
-	guests   ports.Guests
-	clock    ports.Clock
-	faults   map[core.ID]error // why the last action on a sandbox failed
+	state       core.State
+	limits      core.Limits
+	journal     ports.Journal
+	disks       ports.Disks
+	machines    ports.Machines
+	supervisors ports.Supervisors
+	guests      ports.Guests
+	clock       ports.Clock
+	faults      map[core.ID]error // why the last action on a sandbox failed
 }
 
-func New(limits core.Limits, journal ports.Journal, disks ports.Disks, machines ports.Machines, guests ports.Guests, clock ports.Clock) (*Service, error) {
+func New(limits core.Limits, journal ports.Journal, disks ports.Disks, machines ports.Machines, supervisors ports.Supervisors, guests ports.Guests, clock ports.Clock) (*Service, error) {
 	state, err := journal.Load()
 	if err != nil {
 		return nil, fmt.Errorf("load journal: %w", err)
 	}
-	return &Service{state: state, limits: limits, journal: journal, disks: disks, machines: machines, guests: guests, clock: clock, faults: map[core.ID]error{}}, nil
+	return &Service{state: state, limits: limits, journal: journal, disks: disks, machines: machines, supervisors: supervisors, guests: guests, clock: clock, faults: map[core.ID]error{}}, nil
 }
 
 // View is what callers see of one sandbox.
@@ -72,7 +73,7 @@ func (s *Service) observe() (core.World, error) {
 		if err != nil {
 			return nil, err
 		}
-		world[id] = core.Seen{Disk: disk, Alive: alive, Run: run, SnapRun: snap}
+		world[id] = core.Seen{Disk: disk, Alive: alive, Run: run, SnapRun: snap, Supervised: s.supervisors.Up(id)}
 	}
 	return world, nil
 }
@@ -114,6 +115,9 @@ func (s *Service) attempt(ctx context.Context, action core.Action, record core.R
 		if err := s.machines.Boot(ctx, id, action.Run, record.Spec, record.Slot); err != nil {
 			return err
 		}
+		if err := s.supervise(ctx, id); err != nil {
+			return err
+		}
 		ready, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		err := s.guests.Ready(ready, id)
@@ -137,6 +141,9 @@ func (s *Service) attempt(ctx context.Context, action core.Action, record core.R
 		if err := s.machines.Resume(ctx, id, action.Run, record.Spec, record.Slot); err != nil {
 			return err
 		}
+		if err := s.supervise(ctx, id); err != nil {
+			return err
+		}
 		// The workload is in the memory that came back: it is not started again.
 		ready, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -151,11 +158,25 @@ func (s *Service) attempt(ctx context.Context, action core.Action, record core.R
 		return nil
 	case core.DropSnapshot:
 		return s.machines.DropSnapshot(ctx, id)
+	case core.Supervise:
+		return s.supervisors.Start(ctx, id)
+	case core.Unsupervise:
+		return s.supervisors.End(ctx, id)
 	case core.Halt:
 		if record.Spec.Volume != "" || (record.Spec.Lifetime == core.Persistent && record.Desired != core.Gone) {
 			s.shutdown(ctx, id) // let the guest flush a disk that will be used again
 		}
 		return s.machines.Halt(ctx, id)
+	}
+	return nil
+}
+
+// supervise gives a VM that was just launched its supervisor. A VM without one is not the
+// sandbox that was asked for: it has no way out and nothing to answer for it.
+func (s *Service) supervise(ctx context.Context, id core.ID) error {
+	if err := s.supervisors.Start(ctx, id); err != nil {
+		_ = s.machines.Halt(ctx, id)
+		return err
 	}
 	return nil
 }
@@ -201,7 +222,7 @@ func (s *Service) view(id core.ID) (View, bool) {
 	}
 	disk, _ := s.disks.Exists(id)
 	alive, run, _ := s.machines.Alive(id)
-	view := View{ID: id, Spec: record.Spec, Phase: core.Phase(record, core.Seen{Disk: disk, Alive: alive, Run: run})}
+	view := View{ID: id, Spec: record.Spec, Phase: core.Phase(record, core.Seen{Disk: disk, Alive: alive, Run: run, Supervised: s.supervisors.Up(id)})}
 	if view.Phase == "running" {
 		view.PID = s.machines.PID(id)
 	}
@@ -240,18 +261,37 @@ func (s *Service) Start(ctx context.Context, id core.ID) (View, error) {
 }
 
 func (s *Service) Stop(ctx context.Context, id core.ID) error {
-	return s.change(ctx, func(state core.State) (core.State, error) { return core.Stop(state, id) })
+	return s.ended(id, s.change(ctx, func(state core.State) (core.State, error) { return core.Stop(state, id) }))
 }
 
 // Sleep suspends a running sandbox: its memory is saved and it stops holding any of the
 // budget. Start brings the same VM back, its programs where they were. Where the host cannot
 // save memory, Sleep is Stop.
 func (s *Service) Sleep(ctx context.Context, id core.ID) error {
-	return s.change(ctx, func(state core.State) (core.State, error) { return core.Sleep(state, s.limits, id) })
+	return s.ended(id, s.change(ctx, func(state core.State) (core.State, error) { return core.Sleep(state, s.limits, id) }))
 }
 
 func (s *Service) Destroy(ctx context.Context, id core.ID) error {
-	return s.change(ctx, func(state core.State) (core.State, error) { return core.Destroy(state, id), nil })
+	return s.ended(id, s.change(ctx, func(state core.State) (core.State, error) { return core.Destroy(state, id), nil }))
+}
+
+// ended is what a stop, a sleep or a destroy answers once it has changed what it could: nothing
+// of the sandbox may be left running, and nothing answering for it on its socket.
+func (s *Service) ended(id core.ID, changed error) error {
+	if changed != nil {
+		return changed
+	}
+	alive, _, err := s.machines.Alive(id)
+	if err != nil {
+		return err
+	}
+	if !alive && !s.supervisors.Up(id) {
+		return nil
+	}
+	if fault := s.faults[id]; fault != nil {
+		return fmt.Errorf("sandbox %s did not end, its VM or its supervisor is still up: %w", id, fault)
+	}
+	return fmt.Errorf("sandbox %s did not end, its VM or its supervisor is still up", id)
 }
 
 // ExportVolume copies a volume to a file. A VM that has the volume is flushed and paused for
