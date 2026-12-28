@@ -12,12 +12,15 @@ const (
 )
 
 // ExecRequest runs one program. There is no shell: callers pass ["sh","-c",...] themselves.
+// Root runs it as the sandbox's root instead of its unprivileged user: for the host that owns
+// the sandbox, as the workload's Root is, not for a program inside it.
 type ExecRequest struct {
 	Argv           []string          `json:"argv"`
 	Cwd            string            `json:"cwd,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	Stdin          string            `json:"stdin,omitempty"`
 	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+	Root           bool              `json:"root,omitempty"`
 }
 
 type ExecResult struct {

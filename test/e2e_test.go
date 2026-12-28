@@ -208,6 +208,10 @@ func TestLifecycleExecAndFiles(t *testing.T) {
 	if out := h.sh("one", "echo out; echo err >&2; exit 3"); out["exitCode"] != 3.0 || out["stdout"] != "out\n" || out["stderr"] != "err\n" {
 		t.Fatalf("exec: %v", out)
 	}
+	// As the sandbox's root instead of its unprivileged user: the host's own hand, as a workload's is.
+	if out := h.ok("exec", "one", "--root", "--", "sh", "-c", "id -u"); out["exitCode"] != 0.0 || out["stdout"] == "" {
+		t.Fatalf("exec as root: %v", out)
+	}
 	// The sandbox's own socket: exec with a body, and files.
 	if status, body := h.sandbox("one", "POST", "/exec", []byte(`{"argv":["sh","-c","cat; echo $GREETING"],"stdin":"in ","env":{"GREETING":"hi"}}`)); status != 200 || !strings.Contains(body, `"stdout":"in hi\n"`) {
 		t.Fatalf("exec over the socket: %d %s", status, body)

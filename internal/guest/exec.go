@@ -82,7 +82,11 @@ func run(req core.ExecRequest, cfg Config, sandbox map[string]string) core.ExecR
 	env, program := environment(cfg, sandbox, req.Env), locate(req.Argv[0], cfg)
 	stdout, stderr := &capped{limit: core.MaxOutputBytes}, &capped{limit: core.MaxOutputBytes}
 	cmd := &exec.Cmd{Path: program, Args: req.Argv, Dir: cfg.dir(req.Cwd), Env: env, Stdin: strings.NewReader(req.Stdin), Stdout: stdout, Stderr: stderr}
-	cmd.SysProcAttr = procAttr(cfg)
+	attr := procAttr(cfg)
+	if req.Root {
+		attr.Credential = nil // the daemon's own user: root, as PID 1 runs it
+	}
+	cmd.SysProcAttr = attr
 	// A grandchild that keeps the pipes open must not hold the answer back for ever.
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {

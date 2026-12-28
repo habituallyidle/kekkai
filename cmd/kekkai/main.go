@@ -549,10 +549,14 @@ func command(dir, name string, args []string) (any, error) {
 		data, err := svc.Log(id, offset)
 		return map[string]any{"text": string(data), "next": offset + int64(len(data))}, err
 	case "exec":
+		root := false
+		if len(args) > 0 && args[0] == "--root" {
+			root, args = true, args[1:]
+		}
 		if len(args) > 0 && args[0] == "--" {
 			args = args[1:]
 		}
-		req, err := core.ExecRequest{Argv: args}.Normalize()
+		req, err := core.ExecRequest{Argv: args, Root: root}.Normalize()
 		if err != nil {
 			return nil, err
 		}

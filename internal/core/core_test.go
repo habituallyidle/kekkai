@@ -144,6 +144,10 @@ func TestExecRequest(t *testing.T) {
 	if err != nil || r.TimeoutSeconds != DefaultExecSeconds {
 		t.Fatalf("%+v %v", r, err)
 	}
+	r, err = ExecRequest{Argv: []string{"true"}, Root: true}.Normalize()
+	if err != nil || !r.Root {
+		t.Fatalf("root is kept: %+v %v", r, err)
+	}
 	for _, bad := range []ExecRequest{{}, {Argv: []string{""}}, {Argv: []string{"x"}, TimeoutSeconds: 601}, {Argv: []string{"x"}, Cwd: "rel"}} {
 		if _, err := bad.Normalize(); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: %v", bad, err)
